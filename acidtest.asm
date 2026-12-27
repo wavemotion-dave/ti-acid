@@ -2086,20 +2086,33 @@ G_WRAP MOV  R11,R9
 * SBZ 2 masks the VDP interrupt at the 9901 even with LIMI 2.
 * If it fails: 9901 mask bits are ignored when delivering interrupts.
 *----------------------------------------------------------
-G_9901 MOV  R11,R9
+*----------------------------------------------------------
+* 9901 MASK BLOCKS VDP INT
+* SBZ 2 masks the VDP interrupt at the 9901 even with LIMI 2.
+* If it fails: 9901 mask bits are ignored when delivering interrupts.
+*----------------------------------------------------------
+G_9901 LIMI 0
+       MOV  R11,R9
        BL   @HOOKON
        BL   @VWAIT            ; VDP interrupt pending
-       SBZ  2                 ; but masked at the 9901
+       SBZ  2                 ; mask VDP interrupt at the 9901
+
+       ; Allow the 9901 mask change time to take effect.
+       LI   R1,32
+!      DEC  R1
+       JNE  -!
+
        LIMI 2
        NOP
        NOP
        LIMI 0
-       SBO  2
+       SBO  2                 ; restore VDP interrupt enable
        CLR  @>83C4
-       MOVB @VDPSTA,R0
+       MOVB @VDPSTA,R0        ; clear pending VDP status
        MOV  @TMP+4,R3         ; handler must not have run
        CLR  R4
        B    *R9
+       
 * ---- VDP sprites (graphics mode 1, SAT >1000, SPT >1800) ----
 
 *----------------------------------------------------------
@@ -2492,7 +2505,7 @@ MSG_SC STRI 'TI99/4A COMPLIANCE SCORE: '
        EVEN
 MSG_NS STRI 'SKIPPED TESTS ARE NOT SCORED'
        EVEN
-MSG_V1 STRI 'TI-ACID VERSION 0.5'
+MSG_V1 STRI 'TI-ACID VERSION 0.6'
        EVEN
 MSG_V2 STRI 'AI WRANGLING BY WAVEMOTION'
        EVEN
@@ -3845,12 +3858,23 @@ W_5    MOV  R11,R9
 W_6    MOV  R11,R9
        BL   @W56SET
        MOVB @VRADR,R0
+
 W56    LI   R0,>2200
        BL   @VSETR
        CLR  R3
        MOVB @VRADR,R3
        LI   R4,>7E00
-       B    *R9
+
+* If the latch-reset test failed, the VDP is probably
+* still expecting the second byte of an address.
+* Consume that byte so the next test starts cleanly.
+
+       C    R3,R4
+       JEQ  W56OK
+       CLR  R0
+       MOVB R0,@VDPWA
+
+W56OK  B    *R9
 W56SET MOV  R11,R10
        LI   R0,>2200
        BL   @VSETW

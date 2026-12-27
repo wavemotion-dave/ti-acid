@@ -1,4 +1,4 @@
-# TI-99/4A Emulator Acid Test (TI-ACID 0.5)
+# TI-99/4A Emulator Acid Test
 
 A 128K cartridge that probes the places where TI-99/4A emulators tend to differ from real hardware in an effort to strengthen the emulation cores.
 
@@ -232,4 +232,4 @@ Cycle timing, visual output (modes, colors, bitmap masks), sound, disk and other
 
 The original 'cputest' opcode tester was written from scratch in assembly by PeteE and has been extended with the help of Claude.AI in 2026 by wavemotion-dave
 
-TI-ACID VERSION 0.5. AI wrangling by Wavemotion.
+TI-ACID VERSION 0.6. AI wrangling by Wavemotion. Copyright 2026.
