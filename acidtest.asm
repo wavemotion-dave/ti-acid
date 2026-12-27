@@ -1,0 +1,4559 @@
+* TI99-4A EMULATOR ACID TEST
+* 128K cartridge: 16 x 8K banks, non-inverted ("8" type)
+* Writing to >6000/>6002/>6004/>6006 selects bank 0/1/2/3 ... >601E selects 15
+*
+* Map of the cartridge (one screen page per bank)
+*   bank 0  page 1  all data opcodes, direct and via X; key handling
+*   bank 1  page 2  CPU behaviour, XOP, interrupts
+*   bank 2  page 3  mirrors, quirks, IDLE, SAMS
+*   bank 3  page 4  GROM, 5th sprite, 9901 mask
+*   bank 4          summary
+*   bank 5  page 5  addressing-mode matrix
+*   bank 6  page 6  CRU and control instructions
+*   bank 7  page 7  CPU edge cases
+*   bank 8  page 8  VDP memory and registers
+*   bank 9  page 9  sprite collisions
+*   bank 10 page 10 speech
+*   bank 11 page 11 odd workspace pointer (last: may crash)
+*
+* Scratchpad use
+*   >8300 main workspace      >8320 page 1 patch code, later tallies
+*   >8352 TMP scratch words   >835E runner return address
+*   >8360 page 1 results / RAM code stubs / matrix buffers
+*   >8388 watchdog saves      >8390 pointers and far-call return
+*   >83A0 spare workspace (BLWP, XOP)   >83C0 ISR   >83E0 GPL
+* VRAM use
+*   >0000 screen   >0400 result counters   >0800 font
+*   >1000 sprite attributes   >1800 sprite patterns
+*
+* Test convention: R3 = got, R4 = expected, equal is a PASS.
+* See README.md for what each failure means.
+*
+*
+* Build: python3 build.py   (needs xas99.py; runs gen_expected.py first)
+
+VDPWD  EQU  >8C00             ; VDP write data
+VDPWA  EQU  >8C02             ; VDP set read/write address
+VDPRD  EQU  >8800             ; VDP read data (don't forget NOP after address)
+VDPSTA EQU  >8802             ; VDP status
+VDPWM  EQU  >4000             ; VDP address write mask
+VDPRM  EQU  >8000             ; VDP address register mask
+
+WRKSP  EQU  >8300             ; Workspace memory in fast RAM
+R0LB   EQU  WRKSP+1           ; Register low byte address
+R9LB   EQU  WRKSP+19          ; Register low byte address
+
+SCRTCH EQU >83E0
+
+
+RESB   EQU  >8360             ; page 1 results, 40 bytes
+TALLY  EQU  >8322             ; 8 categories x (pass, fail, skip)
+CATP   EQU  >8390             ; -> current page's tally
+BANK4  EQU  >6008
+WDCNT  EQU  >8388             ; watchdog
+WDR7   EQU  >838A
+WDR8   EQU  >838C
+WDR9   EQU  >838E
+WDBK   EQU  >8392
+WDRET  EQU  >8394
+BANK5  EQU  >600A
+BANK6  EQU  >600C
+BANK7  EQU  >600E
+BANK8  EQU  >6010
+BANK9  EQU  >6012
+BANKA  EQU  >6014
+VTAL   EQU  >0400             ; live result counters, in VRAM
+VDPRD  EQU  >8800
+BADF   EQU  >835A             ; summary: counters do not add up
+ODDF   EQU  >835A             ; odd-WP page: an earlier step failed
+BANKB  EQU  >6016
+BANK0  EQU  >6000             ; bank select addresses (write)
+BANK1  EQU  >6002
+BANK2  EQU  >6004
+BANK3  EQU  >6006
+FARRET EQU  >8396             ; far call return address (scratchpad)
+
+***********************************************************
+* SHARED SECTION - identical in every bank.
+* The power-up bank is random, so every bank needs the
+* header, and code here can switch banks under its own feet.
+***********************************************************
+       BANK ALL,>6000
+HEADER
+       BYTE >AA     ; Standard header
+       BYTE >01     ; Version number 1
+       BYTE >01     ; Number of programs (optional)
+       BYTE >00     ; Reserved (for FG99 this can be G,R,or X)
+       DATA >0000   ; Pointer to power-up list
+       DATA PRGLST  ; Pointer to program list
+       DATA >0000   ; Pointer to DSR list
+       DATA >0000   ; Pointer to subprogram list
+
+
+*----------------------------------------------------------
+* Console menu entry.
+*----------------------------------------------------------
+PRGLST DATA >0000   ; Next program list entry
+       DATA BOOT    ; Program address
+       STRI 'TI99-4A EMU ACID TEST'
+       EVEN
+
+
+*----------------------------------------------------------
+* Entry point from the console menu. Identical in every bank, because
+* the power-up bank is random.
+*----------------------------------------------------------
+BOOT   CLR  @BANK0            ; whichever bank we're in, go to 0
+       B    @START
+
+* Call a routine in another bank, then return to bank 0.
+*       BL   @FARCAL
+*       DATA BANKn,ROUTINE
+* Trashes R0,R1,R11. No nesting (one return slot).
+FARCAL MOV  *R11+,R0
+* (use X#label for the routine, to pass xas99 -X checks)
+       MOV  *R11+,R1
+       MOV  R11,@FARRET
+       CLR  *R0               ; select target bank
+       BL   *R1
+       CLR  @BANK0            ; back to bank 0
+       MOV  @FARRET,R11
+       RT
+
+* Print STRI at R9 to screen position R0. Trashes R0,R2,R9
+PRMSG  ORI  R0,VDPWM
+       MOVB @R0LB,@VDPWA
+       MOVB R0,@VDPWA
+       MOVB *R9+,R2
+       SRL  R2,8
+!      MOVB *R9+,@VDPWD
+       DEC  R2
+       JNE  -!
+       RT
+
+* Clear the 40x24 screen. Trashes R0,R2
+CLS    LI   R0,VDPWM
+       MOVB @R0LB,@VDPWA
+       MOVB R0,@VDPWA
+       LI   R0,>2000
+       LI   R2,960
+!      MOVB R0,@VDPWD
+       DEC  R2
+       JNE  -!
+       RT
+
+
+* ---- test runner: R7 = table, R8 = screen pos, @RUNRET set ----
+* Each test returns R3=got, R4=expected (equal = pass).
+* Tests may use R0-R6,R9-R15; R7,R8 belong to the runner.
+TMP    EQU  >8352             ; scratch words >8352->835D
+RUNRET EQU  >835E
+
+
+*----------------------------------------------------------
+* Test runner loop: print the name, call the routine, compare R3 (got)
+* with R4 (expected), count, print.
+*----------------------------------------------------------
+NEXT   MOV  *R7+,R9           ; name
+       JEQ  ENDRUN
+       MOV  *R7+,R10          ; routine
+       MOV  R8,R0
+       BL   @SETPOS
+       LI   R2,26
+!      MOVB *R9+,@VDPWD
+       DEC  R2
+       JNE  -!
+       CLR  R3
+       CLR  R4
+       BL   *R10
+       MOV  @CATP,R1
+       LI   R9,MSG_PS
+       C    R3,R4
+       JEQ  COUNT
+       LI   R9,MSG_FL
+       INCT R1                ; count as a fail instead
+COUNT  BL   @BUMP
+SHOW   MOV  R8,R0
+       AI   R0,26
+       BL   @PRMSG
+       C    R3,R4
+       JEQ  ADV
+       LI   R5,VDPWD          ; show got and expected
+       MOV  R3,R0
+       BL   @PRHEX
+       MOV  R4,R0
+       BL   @PRHEX
+ADV    AI   R8,40
+       JMP  NEXT
+ENDRUN MOV  @RUNRET,R11
+       RT
+
+
+*----------------------------------------------------------
+* A test branches here to be counted and shown as SKIP (hardware not
+* present).
+*----------------------------------------------------------
+SKIP   MOV  @CATP,R1
+       AI   R1,4
+       BL   @BUMP
+       LI   R9,MSG_SK
+       MOV  R8,R0
+       AI   R0,26
+       BL   @PRMSG
+       JMP  ADV
+
+
+*----------------------------------------------------------
+* Set the VDP write address to screen position R0.
+*----------------------------------------------------------
+SETPOS ORI  R0,VDPWM
+       MOVB @R0LB,@VDPWA
+       MOVB R0,@VDPWA
+       RT
+
+* Add 1 to the counter word at VRAM address R1. Trashes R0,R1
+BUMP   MOVB @>8303,@VDPWA     ; R1 low byte
+       MOVB R1,@VDPWA
+       NOP
+       MOVB @VDPRD,R0
+       NOP
+       MOVB @VDPRD,@>8301     ; R0 low byte
+       INC  R0                 ; the counter
+       ORI  R1,VDPWM
+       MOVB @>8303,@VDPWA
+       MOVB R1,@VDPWA
+       MOVB R0,@VDPWD
+       MOVB @>8301,@VDPWD
+       RT
+
+* Make sure a fresh VDP interrupt is pending. R3=1 if seen.
+VWAIT  CLR  R12
+       SBZ  0                 ; 9901 interrupt mode
+       SBO  2                 ; enable VDP interrupt
+       MOVB @VDPSTA,R0        ; clear old flag
+       LI   R1,0
+       CLR  R3
+!      TB   2                 ; low = pending
+       JNE  VSEEN
+       DEC  R1
+       JNE  -!
+       RT
+VSEEN  INC  R3
+       RT
+
+* Point the console interrupt hook at our counter
+HOOKON CLR  @TMP+4
+       CLR  @>83C2            ; no ISR features disabled
+       SB   @>837A,@>837A     ; no sprite motion
+       SB   @>83CE,@>83CE     ; no sound list
+       LI   R0,>05A0          ; INC @TMP+4
+       MOV  R0,@TMP+6
+       LI   R0,TMP+4
+       MOV  R0,@TMP+8
+       LI   R0,>045B          ; RT
+       MOV  R0,@TMP+10
+       LI   R0,TMP+6
+       MOV  R0,@>83C4
+       RT
+
+MSG_PS STRI 'PASS'
+MSG_FL STRI 'FAIL'
+MSG_SK STRI 'SKIP'
+       EVEN
+
+* Watchdog for tests that may run away: ~2 s of VDP frames.
+* Set R0 = recovery address, R1 = its bank, then BL @WDARM.
+* Needs a CPU that is still running and taking interrupts.
+WDARM  MOV  R0,@WDRET
+       MOV  R1,@WDBK
+       MOV  R7,@WDR7
+       MOV  R8,@WDR8
+       MOV  R9,@WDR9
+       LI   R0,120             ; frames before giving up
+       MOV  R0,@WDCNT
+       CLR  @>83C2
+       SB   @>837A,@>837A
+       SB   @>83CE,@>83CE
+       LI   R0,WDHOOK
+       MOV  R0,@>83C4
+       CLR  R12
+       SBZ  0
+       SBO  2
+       MOVB @VDPSTA,R0
+       LIMI 2
+       RT
+WDOFF  LIMI 0
+       CLR  @>83C4
+       MOVB @VDPSTA,R0
+       RT
+WDHOOK DEC  @WDCNT
+       JEQ  !
+       RT
+!      LWPI >8300
+       LIMI 0
+       CLR  @>83C4
+       MOV  @WDR7,R7
+       MOV  @WDR8,R8
+       MOV  @WDR9,R9
+       MOV  @WDBK,R1
+       CLR  *R1
+       MOV  @WDRET,R0
+       B    *R0
+
+VREG   SWPB R0                ; R0 = >8r00 + value
+       MOVB R0,@VDPWA
+       SWPB R0
+       MOVB R0,@VDPWA
+       RT
+
+* (PRHEX expects R5=VDPWD)
+
+*----------------------------------------------------------
+* Print R0 as a space and four hex digits at the current VDP address.
+* Needs R5=VDPWD.
+*----------------------------------------------------------
+PRHEX ; print R0 in hex, modifies R6
+       LI R6,>2000
+       MOVB R6,*R5
+
+       MOV R0,R6
+       SRL R6,4
+       ANDI R6,>f00
+       CI R6,>a00
+       JL !
+       AI R6,('A'-'0'->A)*>100
+!      AI R6,('0')*>100
+       MOVB R6,*R5
+
+       MOV R0,R6
+       ANDI R6,>f00
+       CI R6,>a00
+       JL !
+       AI R6,('A'-'0'->A)*>100
+!      AI R6,('0')*>100
+       MOVB R6,*R5
+
+       MOV R0,R6
+       SLA R6,4
+       ANDI R6,>f00
+       CI R6,>a00
+       JL !
+       AI R6,('A'-'0'->A)*>100
+!      AI R6,('0')*>100
+       MOVB R6,*R5
+
+       MOV R0,R6
+       SWPB R6
+       ANDI R6,>f00
+       CI R6,>a00
+       JL !
+       AI R6,('A'-'0'->A)*>100
+!      AI R6,('0')*>100
+       MOVB R6,*R5
+       
+       RT
+
+***********************************************************
+* BANK 0 - CPU tests
+***********************************************************
+       BANK 0
+
+
+*----------------------------------------------------------
+* The six operand values. Page 1 runs each opcode on all 36 pairs.
+*----------------------------------------------------------
+INPUTS DATA 0,1,>7FFF,>8000,>AAAA,>FFFF
+INPUTE
+
+
+*----------------------------------------------------------
+* Cold start: load the font, set text mode, run the page 1 opcode
+* tests.
+* Original opcode test design and code by the original author; see
+* README.
+*----------------------------------------------------------
+START  LIMI 0
+       LWPI >8300
+
+       ; Set VDP write address to character pattern table starting at space(32)
+       LI R0,VDPWM+>800+(32*8)
+       MOVB @>8301,@VDPWA
+       MOVB R0,@VDPWA
+
+       LI R0,>06B4   ; regular upper case chars in grom
+       MOVB R0,@>9C02          ; GROM address port
+       SWPB R0
+       MOVB R0,@>9C02          ; GROM address port
+       LI R2,(96-32)
+       LI R3,>9800  ; grom read data port
+       LI R4,VDPWD  ; vdp write data port
+!      MOVB *R3,*R4
+       MOVB *R3,*R4
+       MOVB *R3,*R4
+       MOVB *R3,*R4
+       MOVB *R3,*R4
+       MOVB *R3,*R4
+       MOVB *R3,*R4
+       CLR *R4
+       DEC R2
+       JNE -!
+       
+       ; Copy self-modifying code to fast RAM
+       LI R0,XO8320
+       LI R1,>8320
+       LI R2,(F_END-F_START)/2
+!      MOV *R0+,*R1+
+       DEC R2
+       JNE -!
+
+
+       LI R0,>01F0 + VDPRM  ; Set reg 1 to F0 (text mode)
+       MOVB @>8301,@VDPWA
+       MOVB R0,@VDPWA
+
+       LI R0,>07F4 + VDPRM  ; Set reg 7 to F4 (white on blue)
+       MOVB @>8301,@VDPWA
+       MOVB R0,@VDPWA
+
+       LI R0,VDPWM      ; Set VDP write address to zero for screen drawing
+       MOVB @>8301,@VDPWA
+       MOVB R0,@VDPWA
+
+       LI R0,>2000      ; clear the 40x24 screen
+       LI R2,960
+!      MOVB R0,@VDPWD
+       DEC R2
+       JNE -!
+
+       MOVB @>8301,@VDPWA   ; back to screen address zero (R0LB is 0)
+       LI R0,VDPWM
+       MOVB R0,@VDPWA
+
+;       LI R5,MEMD2
+;       LI R7,MEMDMP
+;       BL @DAN2DC    ; decompress verify data
+       
+;       LI R9,MSG_32
+;       C @MEMDMP+2,@MEMCHK
+;       JNE PRIMSG
+
+
+       ;LI R15,>A000  ; 32K high mem
+       LI R9,MEMDMP  ; computed expected results
+       LI R10,FUNCS
+       LI R8,8            ; max failure detail lines
+       LI R0,RESB         ; one result byte per opcode
+!      CLR *R0+
+       CI R0,RESB+40
+       JNE -!
+       LI R0,14*40        ; failure details start at row 14
+       ORI R0,VDPWM
+       MOVB @R0LB,@VDPWA
+       MOVB R0,@VDPWA
+       CLR R12
+
+; test function in R7
+
+*----------------------------------------------------------
+* Page 1 main loop. Each vector runs twice with different starting
+* flags, so flags an
+* instruction should not touch are checked too. R9 walks expected.dat.
+*----------------------------------------------------------
+TEST
+       CI R10,XFUNCS
+       JNE !
+       LI R9,MEMDMP    ; X instructions use the same results data
+!
+       MOV *R10+,R7    ; load the instruction code address
+       JEQ DONE
+
+       LI R13,INPUTS
+TEST2  LI R14,INPUTS
+TEST3  MOV *R13,R0   ; get first operand
+       MOV *R14,R1  ; get second operand
+       
+       CI R7,F_START   ; first immedate func in fast ram
+       JL !     ; not an immediate
+       MOV R0,@2(R7)   ; patch immediate
+!
+       MOV @XDELTA(R10),R12 ; This is only used by X instruction
+       ; R12 points to the "real" instruction to be executed by X
+
+       LI R2,>A000
+       AB R2,R2   ; set status LGT AGT C OV P
+
+       BL *R7     ; test the instruction
+       STST R5    ; get status flags
+
+       MOV *R13,R0   ; get first operand
+       MOV *R14+,R1  ; get second operand
+
+       CLR R2
+       AB R2,R2   ; set status EQ
+
+       BL *R7     ; test the instruction
+       STST R3    ; get status flags
+       MOVB R5,@>8307   ; R5 -> R3LB
+       ANDI R3,>FCFC
+
+       ;MOV R1,*R15+
+       ;MOV R3,*R15+
+
+       MOV *R9+,R2  ; get expected result
+       MOV *R9+,R4  ; get expected flags
+
+       C R1,R2    ; compare results
+       JEQ !
+       B @FAIL
+!
+       C R3,R4    ; compare status flags
+       JEQ !
+       B @FAIL
+!
+
+RESUME
+       CI R14,INPUTE
+       JNE TEST3
+       INCT R13
+       CI R13,INPUTE
+       JNE TEST2
+       JMP TEST
+
+
+*----------------------------------------------------------
+* Draw the 40-opcode grid from the result bytes at RESB.
+*----------------------------------------------------------
+DONE   CLR R0
+       LI R9,MSG_P1
+       BL @PRMSG
+       CLR R7             ; opcode number
+GCELL  MOV R7,R0          ; row = 2 + n/4, column = (n mod 4)*10
+       SRL R0,2
+       LI R1,40
+       MPY R1,R0
+       MOV R7,R2
+       ANDI R2,3
+       LI R3,10
+       MPY R3,R2
+       A R3,R1
+       AI R1,2*40+VDPWM
+       MOVB @>8303,@VDPWA ; R1 low byte
+       MOVB R1,@VDPWA
+       MOV R7,R9
+       SLA R9,2
+       AI R9,NAMES
+       LI R2,4
+!      MOVB *R9+,@VDPWD
+       DEC R2
+       JNE -!
+       LI R9,MSG_OKS
+       MOVB @RESB(R7),R0
+       JEQ !
+       LI R9,MSG_XN
+       CI R0,>0100
+       JEQ !
+       LI R9,MSG_NO
+!      LI R2,4
+!      MOVB *R9+,@VDPWD
+       DEC R2
+       JNE -!
+       INC R7
+       CI R7,40
+       JNE GCELL
+       LI R0,13*40
+       LI R9,MSG_LEG
+       BL @PRMSG
+
+       BL @TALLY1
+
+
+*----------------------------------------------------------
+* Page sequence. Each page lives in its own bank and returns here.
+*----------------------------------------------------------
+DONE2  BL @PROMPT
+       BL @FARCAL         ; page 2
+       DATA BANK1,X#SUITE1
+       BL @PROMPT
+       BL @FARCAL         ; page 3
+       DATA BANK2,X#SUITE2
+       BL @PROMPT
+       BL @FARCAL         ; page 4
+       DATA BANK3,X#SUITE3
+       BL @PROMPT
+       BL @FARCAL         ; page 5
+       DATA BANK5,X#MATRIX
+       BL @PROMPT
+       BL @FARCAL         ; page 6
+       DATA BANK6,X#SUITE6
+       BL @PROMPT
+       BL @FARCAL
+       DATA BANK7,X#SUITE7
+       BL @PROMPT
+       BL @FARCAL
+       DATA BANK8,X#SUITE8
+       BL @PROMPT
+       BL @FARCAL
+       DATA BANK9,X#SUITE9
+       BL @PROMPT
+       BL @FARCAL
+       DATA BANKA,X#SUITE10
+       BL @PROMPT
+       BL @FARCAL         ; odd WP, last because it can crash
+       DATA BANKB,X#SUITEB
+       BL @PROMPT
+       BL @FARCAL         ; summary
+       DATA BANK4,X#SUMM
+       JMP $
+
+
+*----------------------------------------------------------
+* Record the failing opcode, then print: name, operand 1, operand 2,
+* result,
+* expected result, flags, expected flags (flags: high byte = EQ-preset
+* run).
+*----------------------------------------------------------
+FAIL   ; R0=operand1 R1=result R2=exp result R3=flags R4=exp flags
+       MOV R10,R11        ; note which opcode failed
+       LI R5,>0200        ; direct form
+       CI R11,XFUNCS
+       JLE !
+       AI R11,FUNCS-XFUNCS
+       LI R5,>0100        ; X form
+!      AI R11,-FUNCS-2
+       SRL R11,1
+       SOCB R5,@RESB(R11)      ; >02 = direct failed, >01 = X failed
+       MOV R8,R8
+       JNE !       ; don't print if counter is zero
+       B @RESUME
+!
+       DEC R8
+
+       MOV R10,R11
+       CI R11,XFUNCS
+       JLE !
+       MOVB @XNAME,@VDPWD
+       MOVB @XNAME+1,@VDPWD
+       AI R11,FUNCS-XFUNCS
+!      AI R11,-FUNCS-2
+       SLA R11,1
+       AI R11,NAMES
+FAIL2
+       LI R5,VDPWD
+       MOVB *R11+,*R5
+       MOVB *R11+,*R5
+       MOVB *R11+,*R5
+       MOVB *R11+,*R5
+
+       BL @PRHEX  ; input 1
+       
+       DECT R14
+       MOV *R14+,R0
+       BL @PRHEX  ; input 2
+       
+       MOV R1,R0
+       BL @PRHEX  ; result
+       
+       MOV R2,R0
+       BL @PRHEX  ; expected result
+
+       LI R6,>2000
+       MOVB R6,*R5
+
+       MOV R3,R0
+       BL @PRHEX  ; flags
+
+       MOV R4,R0
+       BL @PRHEX  ; expected flags
+
+       LI R6,>2000
+       MOVB R6,*R5
+       MOVB R6,*R5
+       MOVB R6,*R5
+       CI R10,XFUNCS
+       JLE !
+       B @RESUME
+!
+       MOVB R6,*R5
+       MOVB R6,*R5
+
+       B @RESUME
+
+
+*----------------------------------------------------------
+* Pointers to one tiny subroutine per opcode (direct form).
+*----------------------------------------------------------
+FUNCS  DATA F_A, F_AB, F_ABS, F_AI, F_ANDI, F_C, F_CB, F_CI, F_COC, F_CLR, F_CZC
+       DATA F_DEC, F_DECT, F_DIV, F_INC, F_INCT, F_INV, F_LI, F_MOV, F_MOVB, F_MPY, F_NEG
+       DATA F_ORI, F_S, F_SB, F_SETO, F_SLA, F_SLA0, F_SOC, F_SOCB, F_SRA, F_SRA0, F_SRC
+       DATA F_SRC0, F_SRL, F_SRL0, F_SWPB, F_SZC, F_SZCB, F_XOR
+
+*----------------------------------------------------------
+* The same list run through the X instruction.
+*----------------------------------------------------------
+XFUNCS DATA F_X, F_X, F_X, F_XI, F_XI, F_X, F_X, F_XI, F_X, F_X, F_X
+       DATA F_X, F_X, F_X, F_X, F_X, F_X, F_XI, F_X, F_X, F_X, F_X
+       DATA F_XI, F_X, F_X, F_X, F_X, F_X, F_X, F_X, F_X, F_X, F_X
+       DATA F_X, F_X, F_X, F_X, F_X, F_X, F_X
+       DATA 0 ; terminator
+XDELTA EQU FUNCS-XFUNCS-2
+
+
+*----------------------------------------------------------
+* Four characters per opcode, same order as FUNCS.
+*----------------------------------------------------------
+NAMES  TEXT "A   AB  ABS AI  ANDIC   CB  CI  COC CLR CZC DEC DECTDIV INC INCTINV LI  MOV MOVB"
+       TEXT "MPY NEG ORI S   SB  SETOSLA SLA0SOC SOCBSRA SRA0SRC SRC0SRL SRL0SWPBSZC SZCBXOR "
+XNAME  TEXT "X "
+       EVEN
+
+
+*----------------------------------------------------------
+* One subroutine per opcode under test: the instruction and a return.
+*----------------------------------------------------------
+F_A    A  R0,R1
+       RT
+F_AB   AB R0,R1
+       RT
+F_ABS  ABS R1
+       RT
+F_C    C  R0,R1
+       RT
+F_CB   CB R0,R1
+       RT
+F_COC  COC R0,R1
+       RT
+F_CLR  CLR R1
+       RT
+F_CZC  CZC R0,R1
+       RT
+F_DEC  DEC R1
+       RT
+F_DECT DECT R1
+       RT
+F_DIV  DIV R1,R0
+       RT
+F_INC  INC R1
+       RT
+F_INCT INCT R1
+       RT
+F_INV  INV R1
+       RT
+F_MOV  MOV R0,R1
+       RT
+F_MOVB MOVB R0,R1
+       RT
+F_MPY  MPY R1,R0
+       RT
+F_NEG  NEG R1
+       RT
+F_S    S R0,R1
+       RT
+F_SB   SB R0,R1
+       RT
+F_SETO SETO R1
+       RT
+F_SLA  SLA R1,1
+       RT
+F_SLA0 SLA R1,0
+       RT
+F_SOC  SOC R0,R1
+       RT
+F_SOCB SOCB R0,R1
+       RT
+F_SRA  SRA R1,1
+       RT
+F_SRA0 SRA R1,0
+       RT
+F_SRC  SRC R1,1
+       RT
+F_SRC0 SRC R1,0
+       RT
+F_SRL  SRL R1,1
+       RT
+F_SRL0 SRL R1,0
+       RT
+F_SWPB SWPB R1
+       RT
+F_SZC  SZC R0,R1
+       RT
+F_SZCB SZCB R0,R1
+       RT
+F_XOR  XOR R0,R1
+       RT
+
+*----------------------------------------------------------
+* X form: R12 points at the real instruction.
+*----------------------------------------------------------
+F_X    X *R12
+       RT
+
+
+       
+
+*----------------------------------------------------------
+* Expected results, computed by gen_expected.py from the CPU's
+* documented rules.
+*----------------------------------------------------------
+MEMDMP BCOPY "expected.dat"  ; made by gen_expected.py
+;       COPY "dan2.asm"
+;MEMDMP EQU >2000
+;MEMD2  BCOPY "99test3.d2"
+;MEMCHK DATA >2024   ; 2nd word in 99test3.dat to see if 32K is present
+
+* Wait for all keys up, then any key down. Trashes R0,R1,R2,R12
+
+*----------------------------------------------------------
+* Wait for release, then a press. Resets the 9901 first, since tests
+* (or external
+* instructions on real hardware) may leave pins or modes changed.
+* Gives up on a stuck key.
+*----------------------------------------------------------
+ANYKEY MOV  R11,R0
+* A test may leave the 9901 in any state (external instructions
+* pulse the CRU clock on real hardware), so reset it first.
+       CLR  R12
+       SBO  0
+       SBZ  15                ; all I/O pins back to inputs
+       SBZ  0
+       LI   R12,>0006
+       CLR  R1
+       LDCR R1,12             ; keyboard interrupt masks off
+       CLR  R12
+       SBO  21                ; release alpha lock line
+       LI   R5,>2000          ; give up on a stuck key after a while
+!      BL   @KEYS
+       JNE  !
+       DEC  R5
+       JNE  -!
+!      BL   @KEYS
+       JNE  -!
+       B    *R0
+
+*----------------------------------------------------------
+* Scan keyboard columns 0-5. Returns EQ set if any key is down.
+*----------------------------------------------------------
+KEYS   CLR  R1                ; column 0..5
+!      LI   R12,>0024
+       LDCR R1,3
+       LI   R12,>0006
+       SETO R2
+       STCR R2,8
+       CI   R2,>FFFF
+       JNE  KEYDN
+       AI   R1,>0100
+       CI   R1,>0600
+       JNE  -!
+       LI   R2,1              ; nothing: clear EQ
+       CI   R2,0
+       RT
+KEYDN  C    R2,R2             ; set EQ
+       RT
+
+* Show the prompt and wait
+
+*----------------------------------------------------------
+* Show the prompt, wait for a key, then rebuild the video setup.
+*----------------------------------------------------------
+PROMPT MOV  R11,R10
+       LI   R0,23*40
+       LI   R9,MSG_KEY
+       BL   @PRMSG
+       BL   @ANYKEY
+       BL   @VDPINIT
+       B    *R10
+
+
+*----------------------------------------------------------
+* Restore text mode, colours and font, so a test that wrecks video
+* cannot spoil later pages.
+*----------------------------------------------------------
+VDPINIT MOV R11,R5
+       LI   R0,>8000
+       BL   @VREG
+       LI   R0,>81F0
+       BL   @VREG
+       LI   R0,>8200
+       BL   @VREG
+       LI   R0,>8401
+       BL   @VREG
+       LI   R0,>87F4
+       BL   @VREG
+       CLR  R0                ; font at >0900 (from space)
+       MOVB R0,@VDPWA
+       LI   R0,>4900
+       MOVB R0,@VDPWA
+       LI   R0,>06B4
+       MOVB R0,@>9C02          ; GROM address port
+       SWPB R0
+       MOVB R0,@>9C02          ; GROM address port
+       LI   R2,64
+VFONT  LI   R3,7
+!      MOVB @>9800,@VDPWD
+       DEC  R3
+       JNE  -!
+       CLR  R0
+       MOVB R0,@VDPWD
+       DEC  R2
+       JNE  VFONT
+       B    *R5
+
+* Tally page 1
+
+*----------------------------------------------------------
+* Count page 1 results (an opcode passes only if both forms passed)
+* and
+* initialise all the VRAM counters.
+*----------------------------------------------------------
+TALLY1 MOV  R11,R10          ; PUTW calls below use R11
+       CLR  R5                ; opcodes passed
+       CLR  R7
+TCNT   MOVB @RESB(R7),R0
+       JNE  !
+       INC  R5
+!      INC  R7
+       CI   R7,40
+       JNE  TCNT
+       LI   R6,40
+       S    R5,R6             ; failed
+       CLR  R0                ; write address >0400
+       MOVB R0,@VDPWA
+       LI   R0,>4400
+       MOVB R0,@VDPWA
+       MOV  R5,R0
+       BL   @PUTW
+       MOV  R6,R0
+       BL   @PUTW
+       LI   R7,22             ; clear the other counters
+!      CLR  R0
+       BL   @PUTW
+       DEC  R7
+       JNE  -!
+       B    *R10
+PUTW   MOVB R0,@VDPWD
+       SWPB R0
+       MOVB R0,@VDPWD
+       RT
+
+MSG_P1 STRI "OPCODE TESTS - DIRECT AND VIA X"
+MSG_LEG STRI "OK=PASS  NO!=FAIL  XN=ONLY X FORM FAILS"
+MSG_OKS TEXT " OK "
+MSG_XN TEXT " XN "
+MSG_NO TEXT " NO!"
+MSG_KEY STRI "PRESS ANY KEY FOR NEXT PAGE"
+       EVEN
+
+
+
+*----------------------------------------------------------
+* Immediate-operand instructions run from scratchpad so their operand
+* can be patched.
+*----------------------------------------------------------
+XO8320
+       XORG >8320
+F_START
+F_AI
+       AI R1,0
+       RT
+F_ANDI
+       ANDI R1,0
+       RT
+F_CI
+       CI R1,0
+       RT
+F_LI
+       LI R1,0
+       RT
+F_ORI
+       ORI R1,0
+       RT
+F_XI   X *R12
+       DATA 0
+       RT
+
+F_END
+
+***********************************************************
+* BANK 1 - more CPU tests
+* Each test returns R3=got, R4=expected (equal = pass).
+* Tests may use R0-R6,R9-R15; R7,R8 belong to the runner.
+***********************************************************
+       BANK 1
+
+
+*----------------------------------------------------------
+* Page 2: CPU behaviour.
+*----------------------------------------------------------
+SUITE1 MOV  R11,@RUNRET
+       LI   R0,VTAL+6
+       MOV  R0,@CATP
+       CLR  @>83C4            ; no stray user interrupt hook
+       CLR  @>83C2
+       BL   @CLS
+       CLR  R0
+       LI   R9,MSG_T2
+       BL   @PRMSG
+       LI   R7,TABLE
+       LI   R8,80             ; blank line under the title
+       B    @NEXT
+* ---- addressing order ----
+
+*----------------------------------------------------------
+* MOV *R0+,*R0+ SRC ORDER
+* MOV *R0+,*R0+ with R0=>8300. The source address is taken and R0
+* stepped before the destination address is formed, so >8302 lands at
+* >8302 and R0 ends at >8304.
+* If it fails: Source and destination operands are resolved in the
+* wrong order, or the autoincrement is applied late.
+*----------------------------------------------------------
+T_TS   LI   R0,>8300
+       MOV  *R0+,*R0+         ; R1 gets >8302, R0 ends >8304
+       MOV  R1,R3
+       LI   R4,>8302
+       C    R1,R4
+       JNE  !
+       MOV  R0,R3
+       LI   R4,>8304
+!      RT
+
+
+*----------------------------------------------------------
+* A R0,*R1+ DEST ORDER
+* A R0,*R1+ . The destination value is read before R1 steps, and the
+* step is seen afterwards.
+* If it fails: The read-modify-write uses the stepped pointer, or R1
+* is stepped twice (once for read, once for write).
+*----------------------------------------------------------
+T_TD   LI   R0,>1234
+       LI   R1,>8302
+       A    R0,*R1+
+       MOV  R1,R3
+       LI   R4,>1234+>8304
+       RT
+
+* ---- subroutines and context switches ----
+
+*----------------------------------------------------------
+* BL SAVES RETURN IN R11
+* BL must leave the address of the following instruction in R11.
+* If it fails: Wrong return address from BL.
+*----------------------------------------------------------
+T_BL   MOV  R11,R9
+       BL   @BLSUB
+BLHERE LI   R4,BLHERE
+       B    *R9
+BLSUB  MOV  R11,R3
+       RT
+
+
+*----------------------------------------------------------
+* BLWP SAVES WP PC ST
+* BLWP stores the caller's WP, PC and ST in the new R13, R14 and R15.
+* If it fails: Context switch saves the wrong values.
+*----------------------------------------------------------
+T_BLWP BLWP @VEC
+BWHERE MOV  @TMP,R3           ; 1 = all three were right
+       LI   R4,1
+       RT
+VEC    DATA >83A0,SUB
+SUB    CLR  @TMP
+       CI   R13,>8300
+       JNE  !
+       CI   R14,BWHERE
+       JNE  !
+       MOV  R15,R0
+       ANDI R0,>000F          ; mask was 0
+       JNE  !
+       INC  @TMP
+!      RTWP
+
+
+*----------------------------------------------------------
+* RTWP LOADS STATUS
+* RTWP loads WP, PC and ST from R13-R15.
+* If it fails: ST is not fully restored from R15.
+*----------------------------------------------------------
+T_RTWP LI   R13,>8300
+       LI   R14,RT1
+       LI   R15,>A400         ; L> EQ OP
+       RTWP
+RT1    STST R3
+       ANDI R3,>FC0F
+       LI   R4,>A400
+       RT
+
+* ---- jumps: RTWP forces each status, then try every jump ----
+
+*----------------------------------------------------------
+* ALL JUMPS VS ALL STATUS
+* Forces all 64 combinations of the six status flags with RTWP and
+* tries all 13 jumps against each. Got/expected is a bit mask of jumps
+* taken for the first bad status.
+* If it fails: One or more jump conditions are wrong. JH, JL, JHE and
+* JLE (logical compares) and JGT, JLT (arithmetic) are the usual
+* culprits.
+*----------------------------------------------------------
+T_JMP  MOV  R11,R9
+       CLR  R6                ; status value
+JSTAT  CLR  R1                ; bit mask of jumps taken
+       LI   R2,1              ; current bit
+       LI   R10,JTAB
+JONE   LI   R13,>8300
+       MOV  *R10+,R14
+       MOV  R6,R15
+       RTWP
+JYES   SOC  R2,R1
+JNOT   SLA  R2,1
+       CI   R10,JTABE
+       JNE  JONE
+       MOV  R6,R3
+       SRL  R3,9              ; index into expected table
+       MOV  @JEXP(R3),R4
+       MOV  R1,R3
+       C    R3,R4
+       JNE  !
+       AI   R6,>0400
+       JNE  JSTAT
+!      B    *R9
+JTAB   DATA S_JMP,S_JLT,S_JLE,S_JEQ,S_JHE,S_JGT,S_JNE
+       DATA S_JNC,S_JOC,S_JNO,S_JL,S_JH,S_JOP
+JTABE
+S_JMP  JMP  !
+       B    @JNOT
+!      B    @JYES
+S_JLT  JLT  !
+       B    @JNOT
+!      B    @JYES
+S_JLE  JLE  !
+       B    @JNOT
+!      B    @JYES
+S_JEQ  JEQ  !
+       B    @JNOT
+!      B    @JYES
+S_JHE  JHE  !
+       B    @JNOT
+!      B    @JYES
+S_JGT  JGT  !
+       B    @JNOT
+!      B    @JYES
+S_JNE  JNE  !
+       B    @JNOT
+!      B    @JYES
+S_JNC  JNC  !
+       B    @JNOT
+!      B    @JYES
+S_JOC  JOC  !
+       B    @JNOT
+!      B    @JYES
+S_JNO  JNO  !
+       B    @JNOT
+!      B    @JYES
+S_JL   JL   !
+       B    @JNOT
+!      B    @JYES
+S_JH   JH   !
+       B    @JNOT
+!      B    @JYES
+S_JOP  JOP  !
+       B    @JNOT
+!      B    @JYES
+JEXP
+       DATA >06C7,>16C7,>04C7,>14C7,>0747,>1747,>0547,>1547
+       DATA >029D,>129D,>009D,>109D,>031D,>131D,>011D,>111D
+       DATA >06E5,>16E5,>04E5,>14E5,>0765,>1765,>0565,>1565
+       DATA >02BD,>12BD,>00BD,>10BD,>033D,>133D,>013D,>113D
+       DATA >0AD3,>1AD3,>08D3,>18D3,>0B53,>1B53,>0953,>1953
+       DATA >029D,>129D,>009D,>109D,>031D,>131D,>011D,>111D
+       DATA >0AF1,>1AF1,>08F1,>18F1,>0B71,>1B71,>0971,>1971
+       DATA >02BD,>12BD,>00BD,>10BD,>033D,>133D,>013D,>113D
+
+* ---- arithmetic and shifts ----
+
+*----------------------------------------------------------
+* DIV OVERFLOW, NO CHANGE
+* DIV where the divisor is not greater than the high word must set OV
+* and leave the dividend alone.
+* If it fails: Overflow case still writes a quotient, or OV is not
+* set.
+*----------------------------------------------------------
+T_DIV  LI   R1,5              ; divisor <= high word: overflow
+       LI   R2,5
+       LI   R3,>1234
+       DIV  R1,R2
+       JNO  !
+       CI   R2,5
+       JNE  !
+       LI   R4,>1234
+       RT
+!      LI   R4,1
+       CLR  R3
+       RT
+
+
+*----------------------------------------------------------
+* MPY R15 SPILLS PAST WS
+* MPY with destination R15 puts the low word in the memory word after
+* the workspace.
+* If it fails: Emulator wraps register 16 back to R0 or drops the
+* word.
+*----------------------------------------------------------
+T_MPY  CLR  @>8320
+       LI   R15,>1234
+       LI   R1,>0100          ; product >00123400
+       MPY  R1,R15
+       MOV  @>8320,R3         ; low word lands after R15
+       CI   R15,>0012
+       JNE  !
+       LI   R4,>3400
+       RT
+!      MOV  R15,R3
+       LI   R4,>0012
+       RT
+
+
+*----------------------------------------------------------
+* SHIFT COUNT FROM R0
+* Shift count 0 takes the count from R0, low 4 bits only.
+* If it fails: More than 4 bits of R0 are used.
+*----------------------------------------------------------
+T_SHR0 LI   R0,>0014          ; only low 4 bits count: 4
+       LI   R3,>0123
+       SLA  R3,0
+       LI   R4,>1230
+       RT
+
+
+*----------------------------------------------------------
+* SHIFT R0=16 MEANS 16
+* A count of 0 in the low nibble of R0 means shift 16 places.
+* If it fails: R0 low nibble 0 is treated as no shift.
+*----------------------------------------------------------
+T_SH16 LI   R0,>0010          ; low nibble 0 = shift 16
+       LI   R3,>FFFF
+       SRL  R3,0
+       CLR  R4
+       RT
+
+
+*----------------------------------------------------------
+* SLA SETS OVERFLOW
+* SLA sets OV if the sign bit changes during the shift.
+* If it fails: SLA does not track overflow.
+*----------------------------------------------------------
+T_SLAOV LI  R1,>4000
+       SLA  R1,1
+       STST R3
+       ANDI R3,>0800
+       LI   R4,>0800
+       RT
+
+* ---- bytes and words ----
+
+*----------------------------------------------------------
+* WORD AT ODD ADDRESS
+* Word access to an odd address ignores address bit 15.
+* If it fails: Unaligned word access is performed instead of being
+* masked.
+*----------------------------------------------------------
+T_ODD  LI   R0,>CAFE
+       MOV  R0,@TMP+1         ; A15 ignored for words
+       MOV  @TMP,R3
+       LI   R4,>CAFE
+       RT
+
+
+*----------------------------------------------------------
+* AUTOINC BYTE 1 WORD 2
+* *R+ steps by 1 for byte operations and 2 for word operations.
+* If it fails: Wrong autoincrement size.
+*----------------------------------------------------------
+T_INC  LI   R1,TMP
+       MOVB *R1+,R0
+       MOV  *R1+,R0
+       MOV  R1,R3
+       LI   R4,TMP+3
+       RT
+
+
+*----------------------------------------------------------
+* MOVB KEEPS OTHER BYTE
+* MOVB to an odd address changes only that byte.
+* If it fails: Byte writes disturb the other half of the word.
+*----------------------------------------------------------
+T_MOVB LI   R0,>1234
+       MOV  R0,@TMP
+       LI   R0,>ABCD
+       MOVB R0,@TMP+1
+       MOV  @TMP,R3
+       LI   R4,>12AB
+       RT
+
+
+*----------------------------------------------------------
+* SCRATCHPAD MIRRORS
+* The 256-byte scratchpad appears at >8000, >8100, >8200 and >8300.
+* If it fails: Scratchpad mirrors are not decoded.
+*----------------------------------------------------------
+T_MIRR LI   R0,>BEEF
+       MOV  R0,@>8052         ; same RAM as >8352
+       MOV  @>8252,R3
+       LI   R4,>BEEF
+       RT
+
+
+*----------------------------------------------------------
+* BYTE WRITE TO 32K RAM
+* Byte write into 32K expansion keeps the neighbouring byte. SKIP
+* without memory expansion.
+* If it fails: The 8-bit bus read-before-write handling is wrong.
+*----------------------------------------------------------
+T_32K  LI   R0,>A5A5
+       MOV  R0,@>2000
+       C    @>2000,R0
+       JNE  !                 ; no memory expansion
+       LI   R0,>5A00
+       MOVB R0,@>2001
+       MOV  @>2000,R3
+       LI   R4,>A55A
+       RT
+!      B    @SKIP
+
+* ---- status mask, XOP ----
+
+*----------------------------------------------------------
+* LIMI SETS STATUS MASK
+* LIMI sets the interrupt mask visible to STST.
+* If it fails: Mask bits not stored in ST.
+*----------------------------------------------------------
+T_LIMI MOVB @VDPSTA,R0        ; nothing pending yet
+       LIMI 5
+       STST R3
+       LIMI 0
+       ANDI R3,>000F
+       LI   R4,5
+       RT
+
+
+*----------------------------------------------------------
+* XOP 2 CONTEXT SWITCH
+* XOP 2: new WP/PC from >0048, source address in new R11, old context
+* in R13-R15, ST bit 6 set. SKIP if the ROM vector differs. A watchdog
+* gives up after about 2 seconds (FFFF).
+* If it fails: XOP is not implemented correctly. FFFF means it never
+* came back.
+*----------------------------------------------------------
+T_XOP  MOV  @>0048,R0         ; XOP 2 vector in console ROM
+       CI   R0,>83A0
+       JNE  XSKIP
+       MOV  @>004A,R0
+       CI   R0,>8300
+       JNE  XSKIP
+       MOV  R11,R9
+       LI   R0,XHUNG
+       LI   R1,BANK1
+       BL   @WDARM
+       LI   R0,>0460          ; put B @XOPH at >8300
+       LI   R1,XOPH
+       CLR  @TMP+2
+       XOP  @TMP,2
+XBACK  BL   @WDOFF
+       LI   R4,1
+       MOV  @TMP+2,R3
+       B    *R9
+XHUNG  LI   R3,>FFFF          ; never came back
+       LI   R4,1
+       B    *R9
+XSKIP  B    @SKIP
+XOPH   STST R0
+       CLR  @TMP+2
+       ANDI R0,>0200          ; XOP status bit set?
+       JEQ  !
+       CI   R11,TMP           ; R11 = source address
+       JNE  !
+       CI   R13,>8300
+       JNE  !
+       CI   R14,XBACK
+       JNE  !
+       INC  @TMP+2
+!      RTWP
+
+* ---- interrupts ----
+
+*----------------------------------------------------------
+* VDP INT FLAG AND CRU BIT
+* The VDP frame flag shows in status and at CRU bit 2 (active low),
+* and a status read releases both.
+* If it fails: VDP interrupt line and status flag are not linked.
+*----------------------------------------------------------
+T_VINT MOV  R11,R9
+       BL   @VWAIT
+       LI   R4,3
+       MOVB @VDPSTA,R0
+       JLT  !                 ; flag bit is the sign bit
+       B    *R9
+!      INC  R3
+       NOP
+       TB   2                 ; reading status releases it
+       JNE  !
+       INC  R3
+!      B    *R9
+
+
+*----------------------------------------------------------
+* LIMI 0 BLOCKS INTERRUPT
+* With LIMI 0 a pending VDP interrupt must not be taken.
+* If it fails: Interrupt mask ignored.
+*----------------------------------------------------------
+T_MASK MOV  R11,R9
+       BL   @HOOKON
+       BL   @VWAIT            ; pending, but mask is 0
+       CLR  @>83C4
+       MOV  @TMP+4,R3
+       CLR  R4
+       MOVB @VDPSTA,R0
+       B    *R9
+
+
+*----------------------------------------------------------
+* LIMI 2 TAKES INTERRUPT
+* With LIMI 2 the pending interrupt is taken exactly once, through the
+* console ISR and its user hook at >83C4.
+* If it fails: Interrupt never taken, or taken repeatedly.
+*----------------------------------------------------------
+T_TAKE MOV  R11,R9
+       BL   @HOOKON
+       BL   @VWAIT
+       LIMI 2
+       NOP
+       NOP
+       LIMI 0
+       CLR  @>83C4
+       MOV  @TMP+4,R3         ; exactly one interrupt
+       LI   R4,1
+       B    *R9
+
+MSG_T2 STRI 'CPU TESTS PART 2               GOT  EXP'
+TABLE
+       DATA N0,T_TS
+       DATA N1,T_TD
+       DATA N2,T_BL
+       DATA N3,T_BLWP
+       DATA N4,T_RTWP
+       DATA N5,T_JMP
+       DATA N6,T_DIV
+       DATA N7,T_MPY
+       DATA N8,T_SHR0
+       DATA N9,T_SH16
+       DATA N10,T_SLAOV
+       DATA N11,T_ODD
+       DATA N12,T_INC
+       DATA N13,T_MOVB
+       DATA N14,T_MIRR
+       DATA N15,T_32K
+       DATA N16,T_LIMI
+       DATA N17,T_XOP
+       DATA N18,T_VINT
+       DATA N19,T_MASK
+       DATA N20,T_TAKE
+       DATA 0
+N0     TEXT 'MOV *R0+,*R0+ SRC ORDER   '
+N1     TEXT 'A R0,*R1+ DEST ORDER      '
+N2     TEXT 'BL SAVES RETURN IN R11    '
+N3     TEXT 'BLWP SAVES WP PC ST       '
+N4     TEXT 'RTWP LOADS STATUS         '
+N5     TEXT 'ALL JUMPS VS ALL STATUS   '
+N6     TEXT 'DIV OVERFLOW, NO CHANGE   '
+N7     TEXT 'MPY R15 SPILLS PAST WS    '
+N8     TEXT 'SHIFT COUNT FROM R0       '
+N9     TEXT 'SHIFT R0=16 MEANS 16      '
+N10    TEXT 'SLA SETS OVERFLOW         '
+N11    TEXT 'WORD AT ODD ADDRESS       '
+N12    TEXT 'AUTOINC BYTE 1 WORD 2     '
+N13    TEXT 'MOVB KEEPS OTHER BYTE     '
+N14    TEXT 'SCRATCHPAD MIRRORS        '
+N15    TEXT 'BYTE WRITE TO 32K RAM     '
+N16    TEXT 'LIMI SETS STATUS MASK     '
+N17    TEXT 'XOP 2 CONTEXT SWITCH      '
+N18    TEXT 'VDP INT FLAG AND CRU BIT  '
+N19    TEXT 'LIMI 0 BLOCKS INTERRUPT   '
+N20    TEXT 'LIMI 2 TAKES INTERRUPT    '
+       EVEN
+
+
+***********************************************************
+* BANK 2 - memory and CPU quirks
+* SAMS: CRU >1E00 bit 0 shows the registers at >4000,
+* bit 1 turns mapping on. Page number is in the high byte.
+***********************************************************
+       BANK 2
+
+
+*----------------------------------------------------------
+* Page 3: memory and CPU quirks, including SAMS.
+*----------------------------------------------------------
+SUITE2 MOV  R11,@RUNRET
+       LI   R0,VTAL+12
+       MOV  R0,@CATP
+       CLR  @>83C4
+       CLR  @>83C2
+       BL   @CLS
+       CLR  R0
+       LI   R9,MSG_T3
+       BL   @PRMSG
+       LI   R7,QTAB
+       LI   R8,80             ; blank line under the title
+       B    @NEXT
+
+
+*----------------------------------------------------------
+* SCRATCH READ VIA >8000
+* A word written at >8352 reads back at >8052.
+* If it fails: Read mirror missing.
+*----------------------------------------------------------
+Q_M0   LI   R0,>1357
+       MOV  R0,@TMP
+       MOV  @TMP->0300,R3
+       MOV  R0,R4
+       RT
+
+*----------------------------------------------------------
+* SCRATCH WRITE VIA >8100
+* A word written at >8152 appears at >8352.
+* If it fails: Write mirror missing.
+*----------------------------------------------------------
+Q_M1   LI   R4,>2468
+       MOV  R4,@TMP->0200
+       MOV  @TMP,R3
+       RT
+
+*----------------------------------------------------------
+* SCRATCH MIRROR >8200
+* Same for the >8200 mirror.
+* If it fails: Mirror missing.
+*----------------------------------------------------------
+Q_M2   LI   R4,>9BDF
+       MOV  R4,@TMP->0100
+       MOV  @TMP,R3
+       RT
+
+
+*----------------------------------------------------------
+* VDP PORT MIRRORS
+* VDP ports are partially decoded: writes through >8FFE/>8FFC and a
+* read through >8BFC.
+* If it fails: Only the canonical port addresses are recognised.
+*----------------------------------------------------------
+Q_VDPM CLR  R0                ; write VRAM >1F00 via mirrored ports
+       MOVB R0,@>8FFE         ; address low byte
+       LI   R0,>5F00
+       MOVB R0,@>8FFE         ; high byte + write bit
+       LI   R0,>A700
+       MOVB R0,@>8FFC
+       CLR  R0
+       MOVB R0,@VDPWA
+       LI   R0,>1F00
+       MOVB R0,@VDPWA
+       NOP
+       CLR  R3
+       MOVB @>8BFC,R3
+       LI   R4,>A700
+       RT
+
+
+*----------------------------------------------------------
+* CONSOLE ROM IGNORES WRITE
+* A write to console ROM must have no effect.
+* If it fails: ROM is writable.
+*----------------------------------------------------------
+Q_ROM  MOV  @>0000,R4
+       MOV  R4,R0
+       INV  R0
+       MOV  R0,@>0000
+       MOV  @>0000,R3
+       RT
+
+
+*----------------------------------------------------------
+* BL *R11 USES OLD R11
+* BL *R11 jumps to the address R11 held before the link is stored.
+* If it fails: R11 is overwritten before the target is read.
+*----------------------------------------------------------
+Q_BLR11 MOV R11,R9
+       LI   R11,BLT
+       BL   *R11              ; must go to BLT
+       LI   R3,1              ; fell through
+       JMP  BLX
+BLT    LI   R3,2
+BLX    LI   R4,2
+       B    *R9
+
+
+*----------------------------------------------------------
+* X OF A JUMP
+* X of a JMP instruction jumps relative to the X.
+* If it fails: X does not apply PC-relative displacement.
+*----------------------------------------------------------
+Q_XJMP LI   R1,>1002          ; JMP over 2 words
+       CLR  R3
+       X    R1
+       INC  R3                ; skipped
+       INC  R3                ; skipped
+       INCT R3
+       LI   R4,2
+       RT
+
+
+*----------------------------------------------------------
+* RSET CLEARS INT MASK
+* RSET clears the interrupt mask.
+* If it fails: RSET treated as a no-op.
+*----------------------------------------------------------
+Q_RSET MOVB @VDPSTA,R0
+       LIMI 2
+       RSET
+       STST R3
+       LIMI 0
+       ANDI R3,>000F
+       CLR  R4
+       RT
+
+
+*----------------------------------------------------------
+* IDLE WAITS FOR INTERRUPT
+* IDLE must wait for an interrupt, and the handler runs before the
+* next instruction. Synchronised to a frame first to avoid a race.
+* If it fails: IDLE is a no-op. If the cart hangs on this line, IDLE
+* never wakes.
+*----------------------------------------------------------
+Q_IDLE MOV  R11,R9
+       BL   @HOOKON
+       CLR  R12
+       SBZ  0
+       SBO  2
+       BL   @VWAIT            ; sit right at a vertical interrupt
+       MOVB @VDPSTA,R0        ; next interrupt is a full frame away
+       LIMI 2
+       IDLE
+       MOV  @TMP+4,R3         ; must already have been taken
+       LIMI 0
+       CLR  @>83C4
+       LI   R4,1
+       B    *R9
+
+* ---- SAMS ----
+* Map pages 16/17 at >2000. No SAMS -> the second write
+* lands on the same RAM and we report "not present".
+
+*----------------------------------------------------------
+* Turn the mapper on with test pages at >2000.
+*----------------------------------------------------------
+SAMSON LI   R12,>1E00
+       SBO  0
+       LI   R0,>1000
+       MOV  R0,@>4004
+       SBO  1
+       SBZ  0
+       LI   R0,>1111
+       MOV  R0,@>2000
+       SBO  0
+       LI   R0,>1100
+       MOV  R0,@>4004
+       SBZ  0
+       LI   R0,>2222
+       MOV  R0,@>2000
+       SBO  0
+       LI   R0,>1000
+       MOV  R0,@>4004
+       SBZ  0
+       RT
+
+*----------------------------------------------------------
+* Restore default pages and turn the mapper off.
+*----------------------------------------------------------
+SAMSOF SBO  0                 ; restore >2000/>3000, mapper off
+       LI   R0,>0200
+       MOV  R0,@>4004
+       LI   R0,>0300
+       MOV  R0,@>4006
+       SBZ  0
+       SBZ  1
+       CLR  R12
+       RT
+
+* Every SAMS test starts here; skips if no SAMS is found
+
+*----------------------------------------------------------
+* Guard for SAMS tests: SKIP unless paging is detected.
+*----------------------------------------------------------
+NEEDS  MOV  R11,R10
+       BL   @SAMSON
+       MOV  @>2000,R0
+       CI   R0,>1111
+       JEQ  !
+       BL   @SAMSOF
+       B    @SKIP
+!      B    *R10
+
+
+*----------------------------------------------------------
+* SAMS PAGES HOLD DATA
+* Two SAMS pages mapped in turn at >2000 keep separate data. All SAMS
+* tests SKIP if paging is not detected.
+* If it fails: Paging is broken.
+*----------------------------------------------------------
+Q_SAMS MOV  R11,R9
+       BL   @NEEDS
+       SBO  0
+       LI   R0,>1100
+       MOV  R0,@>4004
+       SBZ  0
+       MOV  @>2000,R3         ; page 17 kept its value
+       LI   R4,>2222
+       JMP  QDONE
+
+*----------------------------------------------------------
+* SAMS ONE PAGE, 2 WINDOWS
+* One page mapped at >2000 and >3000 shows the same data in both.
+* If it fails: Mapper copies memory instead of aliasing it.
+*----------------------------------------------------------
+Q_ALIAS MOV  R11,R9
+       BL   @NEEDS
+       SBO  0
+       LI   R0,>1000
+       MOV  R0,@>4006         ; page 16 at >3000 too
+       SBZ  0
+       LI   R4,>3C3C
+       MOV  R4,@>3010
+       MOV  @>2010,R3
+       JMP  QDONE
+
+*----------------------------------------------------------
+* SAMS PASS MODE IS PAGE 2
+* With the mapper off, >2000 shows page 2.
+* If it fails: Pass-through mode wrong.
+*----------------------------------------------------------
+Q_PASS MOV  R11,R9
+       BL   @NEEDS
+       SBO  0
+       LI   R0,>0200
+       MOV  R0,@>4004
+       SBZ  0
+       LI   R4,>BEEF
+       MOV  R4,@>2020
+       SBZ  1                 ; pass-through
+       MOV  @>2020,R3
+       JMP  QDONE
+
+*----------------------------------------------------------
+* SAMS REGS HIDE WHEN OFF
+* With register access off, writes to >4004 change nothing.
+* If it fails: Registers stay visible after SBZ 0.
+*----------------------------------------------------------
+Q_HIDE MOV  R11,R9
+       BL   @NEEDS
+       LI   R0,>1100          ; registers hidden: no effect
+       MOV  R0,@>4004
+       MOV  @>2000,R3
+       LI   R4,>1111
+QDONE  MOV  R3,R5
+       BL   @SAMSOF
+       MOV  R5,R3
+       B    *R9
+
+*----------------------------------------------------------
+* SAMS REG READS BOTH BYTES
+* A 16-bit read of a mapper register returns the page number in both
+* bytes.
+* If it fails: Register read-back fills only one byte.
+*----------------------------------------------------------
+Q_REGRD MOV R11,R9
+       BL   @NEEDS
+       SBO  0
+       LI   R0,>1100
+       MOV  R0,@>4004
+       MOV  @>4004,R3         ; page number in both bytes
+       LI   R4,>1111
+       MOV  R3,R5
+       BL   @SAMSOF
+       MOV  R5,R3
+       B    *R9
+
+* Every word of >8300->83FF through each mirror, read back
+* through all four. Contents are restored. Got = bad accesses.
+
+*----------------------------------------------------------
+* ALL RAM, ALL 4 MIRRORS
+* Every scratchpad word is written through each of the four mirrors
+* and read through all four, plus an odd byte write. Got is the number
+* of bad accesses. Contents are restored.
+* If it fails: Some mirror or address range is not fully mirrored.
+*----------------------------------------------------------
+Q_MALL MOV  R11,R9
+       CLR  R3
+       LI   R1,>0020          ; all but our own workspace
+       LI   R0,>0100
+       BL   @MLOOP
+       LWPI >83E0             ; now move, and do >8300->831F
+       CLR  R1
+       LI   R0,>0020
+       CLR  R3
+       BL   @MLOOP
+       A    R3,@>8306         ; add to the main R3
+       LWPI >8300
+       CLR  R4
+       B    *R9
+
+*----------------------------------------------------------
+* Mirror sweep. R1=first offset, R0=end offset, R3=error count.
+*----------------------------------------------------------
+MLOOP  MOV  @>8300(R1),R2     ; original
+       MOV  R2,R4
+       INV  R4                ; test pattern
+       LI   R5,>8000          ; mirror to write through
+MW     MOV  R5,R6
+       A    R1,R6
+       MOV  R4,*R6
+       C    @>8000(R1),R4
+       JNE  MBAD
+       C    @>8100(R1),R4
+       JNE  MBAD
+       C    @>8200(R1),R4
+       JNE  MBAD
+       C    @>8300(R1),R4
+       JNE  MBAD
+       MOV  R2,*R6
+       MOVB R4,@1(R6)         ; byte write, odd address
+       CB   @>8301(R1),R4
+       JEQ  MNEXT
+MBAD   INC  R3
+MNEXT  MOV  R2,*R6            ; restore
+       AI   R5,>0100
+       CI   R5,>8400
+       JNE  MW
+       INCT R1
+       C    R1,R0
+       JNE  MLOOP
+       RT
+
+MSG_T3 STRI 'MEMORY AND CPU QUIRKS          GOT  EXP'
+       EVEN
+QTAB
+       DATA M0,Q_M0
+       DATA M1,Q_M1
+       DATA M2,Q_M2
+       DATA M3,Q_VDPM
+       DATA M4,Q_ROM
+       DATA M5,Q_BLR11
+       DATA M6,Q_XJMP
+       DATA M7,Q_RSET
+       DATA M8,Q_IDLE
+       DATA M9,Q_SAMS
+       DATA M10,Q_ALIAS
+       DATA M11,Q_PASS
+       DATA M12,Q_HIDE
+       DATA M13,Q_REGRD
+       DATA M14,Q_MALL
+       DATA 0
+M0     TEXT 'SCRATCH READ VIA >8000    '
+M1     TEXT 'SCRATCH WRITE VIA >8100   '
+M2     TEXT 'SCRATCH MIRROR >8200      '
+M3     TEXT 'VDP PORT MIRRORS          '
+M4     TEXT 'CONSOLE ROM IGNORES WRITE '
+M5     TEXT 'BL *R11 USES OLD R11      '
+M6     TEXT 'X OF A JUMP               '
+M7     TEXT 'RSET CLEARS INT MASK      '
+M8     TEXT 'IDLE WAITS FOR INTERRUPT  '
+M9     TEXT 'SAMS PAGES HOLD DATA      '
+M10    TEXT 'SAMS ONE PAGE, 2 WINDOWS  '
+M11    TEXT 'SAMS PASS MODE IS PAGE 2  '
+M12    TEXT 'SAMS REGS HIDE WHEN OFF   '
+M13    TEXT 'SAMS REG READS BOTH BYTES '
+M14    TEXT 'ALL RAM, ALL 4 MIRRORS    '
+       EVEN
+
+***********************************************************
+* BANK 3 - GROM bases and interrupts
+* Base n: read data >9800+4n, read address >9802+4n,
+* write address >9C02+4n. The console does not decode the
+* base, so its own GROMs answer identically on all of them.
+***********************************************************
+       BANK 3
+
+
+*----------------------------------------------------------
+* Page 4: GROM, VDP status and interrupts.
+*----------------------------------------------------------
+SUITE3 MOV  R11,@RUNRET
+       LI   R0,VTAL+18
+       MOV  R0,@CATP
+       CLR  @>83C4
+       CLR  @>83C2
+       BL   @CLS
+       CLR  R0
+       LI   R9,MSG_T4
+       BL   @PRMSG
+       LI   R7,GTAB
+       LI   R8,80             ; blank line under the title
+       B    @NEXT
+
+* Set GROM address R0 using base offset R1 (0,4,...60)
+
+*----------------------------------------------------------
+* Set a GROM address. R0=address, R1=base offset (0,4..60).
+*----------------------------------------------------------
+GSET   MOVB R0,@>9C02(R1)
+       SWPB R0
+       MOVB R0,@>9C02(R1)
+       SWPB R0
+       RT
+* Read two data bytes into R5 using base offset R1
+GRD    MOVB @>9800(R1),R5
+       MOVB @>9800(R1),@>830B  ; R5 low byte
+       RT
+* R4 = first word of GROM 0 read the normal way
+GREF   MOV  R11,R10
+       CLR  R0
+       CLR  R1
+       BL   @GSET
+       BL   @GRD
+       MOV  R5,R4
+       B    *R10
+
+
+*----------------------------------------------------------
+* GROM 0 STARTS WITH >AA
+* Console GROM 0 starts with >AA.
+* If it fails: GROM reads or address writes do not work.
+*----------------------------------------------------------
+G_HDR  MOV  R11,R9
+       BL   @GREF
+       MOV  R4,R3
+       ANDI R3,>FF00
+       LI   R4,>AA00
+       B    *R9
+
+
+*----------------------------------------------------------
+* GROM READ VIA BASE 1
+* Set the address at base 0, read data at base 1 (>9804).
+* If it fails: Only GROM base 0 is decoded.
+*----------------------------------------------------------
+G_RD1  MOV  R11,R9
+       BL   @GREF
+       CLR  R0
+       BL   @GSET             ; set via base 0
+       LI   R1,4
+       BL   @GRD              ; read via base 1
+       MOV  R5,R3
+       B    *R9
+
+
+*----------------------------------------------------------
+* GROM ADDRESS VIA BASE 1
+* Set the address through base 1 (>9C06), read at base 0.
+* If it fails: Address writes to other bases ignored.
+*----------------------------------------------------------
+G_WR1  MOV  R11,R9
+       BL   @GREF
+       LI   R0,>0100          ; park the counter elsewhere
+       BL   @GSET
+       CLR  R0
+       LI   R1,4
+       BL   @GSET             ; set via base 1
+       CLR  R1
+       BL   @GRD              ; read via base 0
+       MOV  R5,R3
+       B    *R9
+
+
+*----------------------------------------------------------
+* CONSOLE GROM ON 16 BASES
+* Console GROMs 0-2 answer identically on all 16 bases. Expects >0030
+* (48) matches.
+* If it fails: Bases are not mirrored. Got is the number that matched.
+*----------------------------------------------------------
+G_ALL  MOV  R11,R9            ; GROMs 0-2 on 16 bases: 48 matches
+       CLR  R3
+       CLR  R6                ; GROM address
+GA1    MOV  R6,R0
+       CLR  R1
+       BL   @GSET
+       BL   @GRD
+       MOV  R5,R4             ; reference, base 0
+       CLR  R2
+GA2    MOV  R2,R1
+       MOV  R6,R0
+       BL   @GSET
+       BL   @GRD
+       C    R5,R4
+       JNE  !
+       INC  R3
+!      AI   R2,4
+       CI   R2,64
+       JNE  GA2
+       AI   R6,>2000
+       CI   R6,>6000
+       JNE  GA1
+       LI   R4,48
+       B    *R9
+
+* A console GROM holds 6K. Reading >1800+x gives the OR of
+* >0800+x and >1000+x. 256 bytes checked in each of GROMs 0-2.
+
+*----------------------------------------------------------
+* GROM LAST 2K OR-MIRRORS
+* A console GROM holds 6K. >1800+x reads as (>0800+x OR >1000+x).
+* Expects >0300 matches.
+* If it fails: The last 2K is empty, zero or a straight mirror.
+*----------------------------------------------------------
+G_OR   MOV  R11,R9
+       CLR  R1
+       CLR  R3                ; matching bytes
+       CLR  R6                ; GROM address
+OR1    CLR  R2                ; offset
+OR2    MOV  R6,R0
+       A    R2,R0
+       AI   R0,>0800
+       BL   @GSET
+       MOVB @>9800,R4
+       AI   R0,>0800
+       BL   @GSET
+       MOVB @>9800,R5
+       SOCB R5,R4
+       AI   R0,>0800
+       BL   @GSET
+       MOVB @>9800,R5
+       CB   R5,R4
+       JNE  !
+       INC  R3
+!      INC  R2
+       CI   R2,256
+       JNE  OR2
+       AI   R6,>2000
+       CI   R6,>6000
+       JNE  OR1
+       LI   R4,768
+       B    *R9
+
+
+*----------------------------------------------------------
+* GROM ADDR READS AS NEXT
+* Reading the address register returns the current address plus one.
+* If it fails: Prefetch increment not modelled.
+*----------------------------------------------------------
+G_ADR  MOV  R11,R9
+       LI   R0,>0100
+       CLR  R1
+       BL   @GSET
+       MOVB @>9802,R3
+       MOVB @>9802,@>8307     ; R3 low byte
+       LI   R4,>0101
+       B    *R9
+
+
+*----------------------------------------------------------
+* GROM ADDR VIA BASE 15
+* The same through base 15 (>983E).
+* If it fails: Address port not mirrored.
+*----------------------------------------------------------
+G_ADR15 MOV R11,R9
+       LI   R0,>0100
+       CLR  R1
+       BL   @GSET
+       MOVB @>983E,R3
+       MOVB @>983E,@>8307
+       LI   R4,>0101
+       B    *R9
+
+
+*----------------------------------------------------------
+* GROM WRAPS WITHIN 8K
+* Reading past >1FFF wraps to >0000 of the same GROM.
+* If it fails: Counter carries into the next GROM.
+*----------------------------------------------------------
+G_WRAP MOV  R11,R9
+       LI   R0,>1FFF
+       CLR  R1
+       BL   @GSET
+       BL   @GRD              ; >1FFF then >0000
+       MOV  R5,R3
+       SLA  R3,8
+       LI   R4,>AA00
+       B    *R9
+
+
+*----------------------------------------------------------
+* 9901 MASK BLOCKS VDP INT
+* SBZ 2 masks the VDP interrupt at the 9901 even with LIMI 2.
+* If it fails: 9901 mask bits are ignored when delivering interrupts.
+*----------------------------------------------------------
+G_9901 MOV  R11,R9
+       BL   @HOOKON
+       BL   @VWAIT            ; VDP interrupt pending
+       SBZ  2                 ; but masked at the 9901
+       LIMI 2
+       NOP
+       NOP
+       LIMI 0
+       SBO  2
+       CLR  @>83C4
+       MOVB @VDPSTA,R0
+       MOV  @TMP+4,R3         ; handler must not have run
+       CLR  R4
+       B    *R9
+* ---- VDP sprites (graphics mode 1, SAT >1000, SPT >1800) ----
+
+*----------------------------------------------------------
+* Set the VDP write address to the sprite attribute table (>1000).
+*----------------------------------------------------------
+VADR   CLR  R0                ; write address >1000
+       MOVB R0,@VDPWA
+       LI   R0,>5000
+       MOVB R0,@VDPWA
+       RT
+
+*----------------------------------------------------------
+* Write a solid pattern and switch to graphics mode 1 for sprite
+* tests.
+*----------------------------------------------------------
+SPRON  MOV  R11,R10
+       CLR  R0                ; write address >1800
+       MOVB R0,@VDPWA
+       LI   R0,>5800
+       MOVB R0,@VDPWA
+       LI   R1,8
+       LI   R0,>FF00
+!      MOVB R0,@VDPWD         ; solid 8x8 pattern 0
+       DEC  R1
+       JNE  -!
+       LI   R0,>8520
+       BL   @VREG
+       LI   R0,>8603
+       BL   @VREG
+       LI   R0,>81E0          ; display and interrupt on
+       BL   @VREG
+       B    *R10
+
+*----------------------------------------------------------
+* Back to text mode.
+*----------------------------------------------------------
+SPROFF MOV  R11,R10
+       LI   R0,>81F0          ; back to text mode
+       BL   @VREG
+       B    *R10
+* Wait for the frame flag. R0 = the status that had it.
+
+*----------------------------------------------------------
+* Poll status until the frame flag. Reading clears the other flags
+* too.
+*----------------------------------------------------------
+VFRAME LI   R1,0
+!      MOVB @VDPSTA,R0
+       JLT  !
+       DEC  R1
+       JNE  -!
+!      RT
+
+
+*----------------------------------------------------------
+* SPRITE HIT RELATCHES
+* Sprite pairs high and low on screen must set the coincidence flag
+* twice in one frame.
+* If it fails: Collisions are evaluated once per frame instead of as
+* lines are drawn.
+*----------------------------------------------------------
+V_HIT  MOV  R11,R9
+       BL   @VADR
+       LI   R1,HITSAT
+       LI   R2,17
+!      MOVB *R1+,@VDPWD
+       DEC  R2
+       JNE  -!
+       BL   @SPRON
+       BL   @VFRAME
+       BL   @VFRAME
+       CLR  R3                ; hits seen within one frame
+       LI   R4,2
+VH1    LI   R1,>4000
+!      MOVB @VDPSTA,R0
+       JLT  VHEND             ; frame over
+       SLA  R0,2              ; coincidence -> sign bit
+       JLT  VHIT
+       DEC  R1
+       JNE  -!
+       JMP  VHEND
+VHIT   INC  R3
+       CI   R3,2
+       JEQ  VHEND
+       LI   R1,500            ; get past the upper pair
+!      DEC  R1
+       JNE  -!
+       MOVB @VDPSTA,R0        ; clear, then look again
+       JLT  VHEND
+       JMP  VH1
+VHEND  BL   @SPROFF
+       B    *R9
+HITSAT BYTE 20,10,0,15, 20,10,0,15, 150,10,0,15, 150,10,0,15
+       BYTE >D0
+       EVEN
+
+
+*----------------------------------------------------------
+* FIFTH SPRITE FLAG AND NUM
+* Five sprites on a line: flag set and number 4. Status is read once
+* after a whole frame.
+* If it fails: Fifth-sprite flag not set or lost.
+*----------------------------------------------------------
+V_5TH  MOV  R11,R9
+       BL   @VADR
+       LI   R1,FIVSAT
+       LI   R2,21
+!      MOVB *R1+,@VDPWD
+       DEC  R2
+       JNE  -!
+       LI   R4,>0044          ; flag set, sprite number 4
+       JMP  VSTAT
+FIVSAT BYTE 50,10,0,15, 50,40,0,15, 50,70,0,15, 50,100,0,15
+       BYTE 50,130,0,15, >D0
+       EVEN
+
+
+*----------------------------------------------------------
+* 5S NUMBER STOPS AT >D0 5
+* With no fifth sprite, the status number stops at the >D0 terminator
+* (entry 5).
+* If it fails: The number field does not act as a counter.
+*----------------------------------------------------------
+V_C5   LI   R2,5
+       JMP  VCNT
+
+*----------------------------------------------------------
+* 5S NUMBER STOPS AT >D0 20
+* Same with the terminator at entry 20.
+* If it fails: The number field does not act as a counter.
+*----------------------------------------------------------
+V_C20  LI   R2,20
+       JMP  VCNT
+
+*----------------------------------------------------------
+* 5S NUMBER COUNTS TO 31
+* With no terminator the number reaches 31.
+* If it fails: The number field does not act as a counter.
+*----------------------------------------------------------
+V_C31  LI   R2,32             ; no terminator at all
+
+*----------------------------------------------------------
+* Build a 32-entry sprite list with a terminator at entry R2 (32 =
+* none).
+*----------------------------------------------------------
+VCNT   MOV  R11,R9
+       MOV  R2,R4
+       CI   R4,32
+       JNE  !
+       LI   R4,31
+!      BL   @VADR
+       CLR  R5                ; sprite number
+       CLR  R6                ; Y in high byte, 5 lines apart
+VC1    MOV  R6,R0
+       C    R5,R2
+       JNE  !
+       LI   R0,>D000
+!      MOVB R0,@VDPWD         ; Y
+       MOVB R6,@VDPWD         ; X
+       CLR  R0
+       MOVB R0,@VDPWD         ; pattern
+       LI   R0,>0F00
+       MOVB R0,@VDPWD         ; colour
+       AI   R6,>0500
+       INC  R5
+       CI   R5,32
+       JNE  VC1
+* Reading status clears the 5S flag, so it must not be polled
+* during the frame: watch the interrupt line at the 9901 instead.
+VSTAT  BL   @SPRON
+       BL   @VWAIT
+       BL   @VWAIT            ; one whole frame with no reads
+       CLR  R3
+       MOVB @VDPSTA,R3        ; the only read
+       SRL  R3,8
+       ANDI R3,>005F          ; 5S flag and number
+       BL   @SPROFF
+       B    *R9
+
+MSG_T4 STRI 'GROM, VDP AND INTERRUPTS       GOT  EXP'
+       EVEN
+GTAB
+       DATA G0,G_HDR
+       DATA G1,G_RD1
+       DATA G2,G_WR1
+       DATA G3,G_ALL
+       DATA G4,G_ADR
+       DATA G5,G_ADR15
+       DATA G6,G_WRAP
+       DATA G7,G_9901
+       DATA G8,G_OR
+       DATA G9,V_HIT
+       DATA G10,V_5TH
+       DATA G11,V_C5
+       DATA G12,V_C20
+       DATA G13,V_C31
+       DATA 0
+G0     TEXT 'GROM 0 STARTS WITH >AA    '
+G1     TEXT 'GROM READ VIA BASE 1      '
+G2     TEXT 'GROM ADDRESS VIA BASE 1   '
+G3     TEXT 'CONSOLE GROM ON 16 BASES  '
+G4     TEXT 'GROM ADDR READS AS NEXT   '
+G5     TEXT 'GROM ADDR VIA BASE 15     '
+G6     TEXT 'GROM WRAPS WITHIN 8K      '
+G7     TEXT '9901 MASK BLOCKS VDP INT  '
+G8     TEXT 'GROM LAST 2K OR-MIRRORS    '
+G9     TEXT 'SPRITE HIT RELATCHES      '
+G10    TEXT 'FIFTH SPRITE FLAG AND NUM '
+G11    TEXT '5S NUMBER STOPS AT >D0 5  '
+G12    TEXT '5S NUMBER STOPS AT >D0 20 '
+G13    TEXT '5S NUMBER COUNTS TO 31    '
+       EVEN
+
+***********************************************************
+* BANK 4 - summary. Score = passed / (passed + failed),
+* to one decimal, rounded down. Skips are not scored.
+***********************************************************
+       BANK 4
+
+
+*----------------------------------------------------------
+* Summary: fetch counters from VRAM, check each row adds up, print the
+* score.
+*----------------------------------------------------------
+SUMM   MOV  R11,R14
+       CLR  R0                ; fetch the counters from VRAM
+       MOVB R0,@VDPWA
+       LI   R0,>0400
+       MOVB R0,@VDPWA
+       LI   R1,TALLY
+       LI   R2,48
+!      MOVB @VDPRD,*R1+
+       DEC  R2
+       JNE  -!
+       CLR  @BADF
+       BL   @CLS
+       LI   R0,1*40+10
+       LI   R9,MSG_S1
+       BL   @PRMSG
+       LI   R0,4*40
+       LI   R9,MSG_S2
+       BL   @PRMSG
+       CLR  R5                ; total pass
+       CLR  R6                ; total fail
+       CLR  R8                ; total skip
+       CLR  R7                ; page number
+       LI   R15,6*40
+       LI   R12,SLAB
+       LI   R13,TALLY
+SLINE  MOV  R15,R0
+       MOV  *R12+,R9
+       BL   @PRMSG
+       A    *R13,R5
+       A    @2(R13),R6
+       A    @4(R13),R8
+       BL   @ROW3             ; three columns from R13
+       MOV  *R13,R0           ; does the row add up?
+       A    @2(R13),R0
+       A    @4(R13),R0
+       MOV  R7,R1
+       SLA  R1,1
+       C    R0,@EXPT(R1)
+       JEQ  !
+       SETO @BADF
+       LI   R0,>3F00          ; '?'
+       MOVB R0,@VDPWD
+!
+       AI   R13,6
+       AI   R15,40
+       INC  R7
+       CI   R7,8
+       JNE  SLINE
+
+       AI   R15,40            ; totals line
+       MOV  R15,R0
+       LI   R9,MSG_TOT
+       BL   @PRMSG
+       MOV  R5,@TALLY
+       MOV  R6,@TALLY+2
+       MOV  R8,@TALLY+4
+       LI   R13,TALLY
+       BL   @ROW3
+
+       LI   R0,17*40+4
+       LI   R9,MSG_SC
+       BL   @PRMSG
+       MOV  @BADF,R0          ; bad counters: no score
+       JEQ  !
+       LI   R9,MSG_NA
+       LI   R0,18*40+4
+       BL   @PRMSG
+       B    @FOOT
+!      MOV  R5,R7             ; passed
+       A    R5,R6             ; R6 = tests scored
+       LI   R0,1000
+       MPY  R7,R0             ; R0:R1 = passed * 1000
+       DIV  R6,R0             ; R0 = score in tenths
+       MOV  R0,R2
+       CLR  R1
+       LI   R4,10
+       DIV  R4,R1             ; R1 = whole, R2 = tenth
+       MOV  R2,R7
+       MOV  R1,R0
+       BL   @PRNUM
+       LI   R0,>2E00          ; '.'
+       MOVB R0,@VDPWD
+       SLA  R7,8
+       AI   R7,>3000
+       MOVB R7,@VDPWD
+       LI   R0,>2500          ; '%'
+       MOVB R0,@VDPWD
+       LI   R0,20*40+4
+       LI   R9,MSG_NS
+       BL   @PRMSG
+FOOT   LI   R0,22*40+10
+       LI   R9,MSG_V1
+       BL   @PRMSG
+       LI   R0,23*40+7
+       LI   R9,MSG_V2
+       BL   @PRMSG
+       B    *R14
+
+* Print pass, fail, skip from (R13) at column 24 of row R15
+ROW3   MOV  R11,@RUNRET
+       MOV  R15,R0
+       AI   R0,22+VDPWM
+       MOVB @R0LB,@VDPWA
+       MOVB R0,@VDPWA
+       MOV  *R13,R0
+       BL   @PRNUM
+       MOV  @2(R13),R0
+       BL   @PRNUM
+       MOV  @4(R13),R0
+       BL   @PRNUM
+       MOV  @RUNRET,R11
+       RT
+
+* Print R0 right-aligned in 5 columns. Trashes R0-R4
+
+*----------------------------------------------------------
+* Print R0 in decimal, right-justified in 5 columns.
+*----------------------------------------------------------
+PRNUM  MOV  R0,R2
+       LI   R4,10
+       LI   R3,TMP+5
+PN1    CLR  R1
+       DIV  R4,R1             ; R1 = quotient, R2 = digit
+       SLA  R2,8
+       AI   R2,>3000
+       DEC  R3
+       MOVB R2,*R3
+       MOV  R1,R2
+       JNE  PN1
+       LI   R2,>2000
+PN2    CI   R3,TMP
+       JEQ  PN3
+       DEC  R3
+       MOVB R2,*R3
+       JMP  PN2
+PN3    LI   R2,5
+!      MOVB *R3+,@VDPWD
+       DEC  R2
+       JNE  -!
+       RT
+
+SLAB   DATA L0,L1,L2,L3,L4,L5,L6,L7
+L0     STRI 'OPCODES'
+       EVEN
+L1     STRI 'CPU BEHAVIOR'
+       EVEN
+L2     STRI 'MEMORY AND QUIRKS'
+       EVEN
+L7     STRI 'SPEECH SYNTHESIZER'
+       EVEN
+L6     STRI 'TMS9918 VDP'
+       EVEN
+L5     STRI 'CRU AND CONTROL OPS'
+       EVEN
+L4     STRI 'ADDRESSING MODES'
+       EVEN
+L3     STRI 'GROM, VDP, INTERRUPT'
+       EVEN
+MSG_S1 STRI 'ACID TEST RESULTS'
+       EVEN
+MSG_S2 STRI 'CATEGORY               PASS FAIL SKIP'
+       EVEN
+MSG_TOT STRI 'TOTAL'
+       EVEN
+MSG_SC STRI 'TI99/4A COMPLIANCE SCORE: '
+       EVEN
+MSG_NS STRI 'SKIPPED TESTS ARE NOT SCORED'
+       EVEN
+MSG_V1 STRI 'TI-ACID VERSION 0.5'
+       EVEN
+MSG_V2 STRI 'AI WRANGLING BY WAVEMOTION'
+       EVEN
+MSG_NA STRI '? COUNTS CORRUPT - NO SCORE'
+       EVEN
+
+*----------------------------------------------------------
+* Number of tests in each category, used to detect damaged counters.
+*----------------------------------------------------------
+EXPT   DATA 40,36,19,14,36,20,23,6
+       EVEN
+
+***********************************************************
+* BANK 5 - addressing-mode matrix
+* Each case is built in RAM, entered with RTWP to force the
+* status, and run twice. Registers, both buffers and status
+* are folded into a signature. See gen_expected.py.
+***********************************************************
+       BANK 5
+
+CODE   EQU  >8360             ; 3 words + B @BACK
+MRET   EQU  >836A
+MRES   EQU  >836C
+SBUF   EQU  >8370
+DBUF   EQU  >8378
+
+
+*----------------------------------------------------------
+* Page 5: every general addressing mode. Cases come from matrix.asm.
+*----------------------------------------------------------
+MATRIX MOV  R11,@RUNRET
+       BL   @CLS
+       CLR  R0
+       LI   R9,MSG_T5
+       BL   @PRMSG
+       LI   R0,>0460
+       MOV  R0,@CODE+6
+       LI   R0,BACK
+       MOV  R0,@CODE+8
+       LI   R7,GROUPS
+       LI   R8,80             ; 20 columns per cell
+GRP    MOV  R8,R0
+       BL   @SETPOS
+       LI   R2,4
+!      MOVB *R7+,@VDPWD
+       DEC  R2
+       JNE  -!
+       CLR  R5                ; first failing opcode
+       CLR  R6                ; failures
+       MOV  *R7+,R10
+       JNE  CASE
+       MOV  *R7+,R9           ; hand-written group
+       BL   *R9
+       JMP  SHOWG
+CASE   CLR  R12               ; signature
+       LI   R15,>DC00
+       BL   @RUN
+       LI   R15,>2000
+       BL   @RUN
+       C    R12,@12(R7)
+       JEQ  !
+       INC  R6
+       MOV  R5,R5
+       JNE  !
+       MOV  *R7,R5             ; remember the first failing opcode
+!      AI   R7,14
+       DEC  R10
+       JNE  CASE
+SHOWG
+       LI   R9,MSG_GSK
+       LI   R1,VTAL+28
+       CI   R6,>FFFF
+       JEQ  GPUT
+       LI   R9,MSG_GOK
+       LI   R1,VTAL+24
+       MOV  R6,R6
+       JEQ  GPUT
+       LI   R9,MSG_GNO
+       LI   R1,VTAL+26
+GPUT   BL   @BUMP
+       MOV  R8,R0
+       AI   R0,4
+       BL   @SETPOS
+       LI   R2,4
+!      MOVB *R9+,@VDPWD
+       DEC  R2
+       JNE  -!
+       MOV  R6,R0
+       JEQ  GNEXT
+       CI   R0,>FFFF
+       JEQ  GNEXT
+       MOV  R5,R9
+       LI   R5,VDPWD
+       BL   @PRHEX            ; how many failed
+       MOV  R9,R0
+       BL   @PRHEX            ; first failing opcode
+GNEXT  AI   R8,20
+       CI   R7,GEND
+       JEQ  !
+       B    @GRP
+!      LI   R0,>1A04          ; VRAM >041A: matrix fail count
+       MOVB R0,@VDPWA
+       SWPB R0
+       MOVB R0,@VDPWA
+       NOP
+       MOVB @VDPRD,R0
+       NOP
+       MOVB @VDPRD,@>8301
+       MOV  R0,R0
+       JEQ  MXDONE
+       LI   R0,21*40
+       LI   R9,MSG_LG5
+       BL   @PRMSG
+MXDONE MOV  @RUNRET,R11
+       RT
+
+
+*----------------------------------------------------------
+* Run one case: copy the instruction to RAM, load registers and
+* buffers, enter with
+* RTWP to force the flags, then fold registers, buffers and ST into a
+* signature (R12).
+*----------------------------------------------------------
+RUN    MOV  R11,@MRET
+       MOV  *R7,@CODE
+       MOV  @2(R7),@CODE+2
+       MOV  @4(R7),@CODE+4
+       MOV  @6(R7),R1
+       MOV  @8(R7),R2
+       MOV  @10(R7),@SBUF
+       LI   R0,>7F02
+       MOV  R0,@SBUF+2
+       LI   R0,>7FFF
+       MOV  R0,@DBUF
+       LI   R0,>00F0
+       MOV  R0,@DBUF+2
+       LI   R3,2
+       LI   R4,2
+       LI   R13,>8300
+       LI   R14,CODE
+       RTWP
+BACK   STST R0
+       ANDI R0,>FC00
+       SRC  R12,15
+       XOR  R1,R12
+       SRC  R12,15
+       XOR  R2,R12
+       SRC  R12,15
+       XOR  R3,R12
+       SRC  R12,15
+       XOR  @SBUF,R12
+       SRC  R12,15
+       XOR  @SBUF+2,R12
+       SRC  R12,15
+       XOR  @DBUF,R12
+       SRC  R12,15
+       XOR  @DBUF+2,R12
+       SRC  R12,15
+       XOR  R0,R12
+       MOV  @MRET,R11
+       RT
+
+* ---- B, BL, BLWP, XOP: R6 = failures, R5 = mask of modes
+* mode bits: >01 *Rn  >02 *Rn+  >04 @addr  >08 @addr(Rn)
+BAD    INC  R6                ; R0 = mode bit
+       SOC  R0,R5
+       RT
+
+
+*----------------------------------------------------------
+* B in four addressing modes. R6=failures, R5=mask of bad modes.
+*----------------------------------------------------------
+MXB    MOV  R11,R10
+       LI   R1,B1
+       B    *R1
+       LI   R0,1
+       BL   @BAD
+B1     LI   R1,B2
+       B    *R1+
+       JMP  !
+B2     CI   R1,B2+2
+       JEQ  B3
+!      LI   R0,2
+       BL   @BAD
+B3     B    @B4
+       LI   R0,4
+       BL   @BAD
+B4     LI   R4,2
+       B    @B5-2(R4)
+       LI   R0,8
+       BL   @BAD
+B5     B    *R10
+
+
+*----------------------------------------------------------
+* BL in four modes, checking R11.
+*----------------------------------------------------------
+MXBL   MOV  R11,R10
+       LI   R1,L1A
+       BL   *R1
+R1A    JMP  !
+L1A    CI   R11,R1A
+       JEQ  K2
+!      LI   R0,1
+       BL   @BAD
+K2     LI   R1,L2A
+       BL   *R1+
+R2A    JMP  !
+L2A    CI   R11,R2A
+       JNE  !
+       CI   R1,L2A+2
+       JEQ  K3
+!      LI   R0,2
+       BL   @BAD
+K3     BL   @L3A
+R3A    JMP  !
+L3A    CI   R11,R3A
+       JEQ  K4
+!      LI   R0,4
+       BL   @BAD
+K4     LI   R4,2
+       BL   @L4A-2(R4)
+R4A    JMP  !
+L4A    CI   R11,R4A
+       JEQ  K5
+!      LI   R0,8
+       BL   @BAD
+K5     B    *R10
+
+MVEC   DATA >83A0,MSUB
+MSUB   INC  *R13              ; bump the caller's R0
+       RTWP
+
+*----------------------------------------------------------
+* BLWP in four modes.
+*----------------------------------------------------------
+MXBLWP MOV  R11,R10
+       CLR  R0
+       LI   R1,MVEC
+       BLWP *R1
+       CI   R0,1
+       JEQ  !
+       LI   R0,1
+       BL   @BAD
+!      CLR  R0
+       BLWP *R1+
+       CI   R0,1
+       JNE  !
+       CI   R1,MVEC+2
+       JEQ  W3
+!      LI   R0,2
+       BL   @BAD
+W3     CLR  R0
+       BLWP @MVEC
+       CI   R0,1
+       JEQ  W4
+       LI   R0,4
+       BL   @BAD
+W4     CLR  R0
+       LI   R4,2
+       BLWP @MVEC-2(R4)
+       CI   R0,1
+       JEQ  W5
+       LI   R0,8
+       BL   @BAD
+W5     B    *R10
+
+* XOP 2: R11 must be the source address in every mode.
+* mode bits: >01 Rn >02 *Rn >04 *Rn+ >08 @addr >10 @addr(Rn)
+XH     MOV  R11,@MRES
+       RTWP
+
+*----------------------------------------------------------
+* XOP 2 in five modes, checking the source address placed in R11.
+*----------------------------------------------------------
+MXXOP  MOV  R11,R10
+       MOV  @>0048,R0
+       CI   R0,>83A0
+       JNE  XNONE
+       MOV  @>004A,R0
+       CI   R0,>8300
+       JNE  XNONE
+       MOV  R10,R9
+       LI   R0,XOUT
+       LI   R1,BANK5
+       BL   @WDARM
+       LI   R0,>0460
+       LI   R1,XH
+       LI   R2,SBUF
+       LI   R4,2
+       XOP  R2,2
+       LI   R3,1
+       LI   R12,>8304
+       BL   @XCHK
+       XOP  *R2,2
+       LI   R3,2
+       LI   R12,SBUF
+       BL   @XCHK
+       XOP  *R2+,2
+       LI   R3,4
+       BL   @XCHK
+       CI   R2,SBUF+2
+       JEQ  !
+       SOC  R3,R5
+       INC  R6
+!      XOP  @SBUF,2
+       LI   R3,8
+       BL   @XCHK
+       XOP  @SBUF-2(R4),2
+       LI   R3,16
+       BL   @XCHK
+       BL   @WDOFF
+       B    *R9
+XOUT   LI   R6,5              ; hung
+       LI   R5,>FFFF
+       B    *R9
+XNONE  SETO R6
+       B    *R10
+XCHK   C    @MRES,R12
+       JEQ  !
+       SOC  R3,R5
+       INC  R6
+!      RT
+
+MSG_T5 STRI 'ADDRESSING MODES'
+MSG_GOK TEXT " OK "
+MSG_GNO TEXT " NO!"
+MSG_GSK TEXT " -- "
+MSG_LG5 STRI "ON FAIL: COUNT, THEN OPCODE OR MODES"
+       EVEN
+       COPY "matrix.asm"
+
+***********************************************************
+* BANK 6 - CRU and the remaining opcodes
+* 9901 pins P0-P5 (CRU bits 16-21, R12 >0020) are used as
+* read-back storage: an output pin reads as last written.
+* >1800 is an unused CRU area.
+***********************************************************
+       BANK 6
+
+
+*----------------------------------------------------------
+* Page 6: CRU and remaining opcodes.
+*----------------------------------------------------------
+SUITE6 MOV  R11,@RUNRET
+       LI   R0,VTAL+30
+       MOV  R0,@CATP
+       CLR  R12
+       SBZ  0                 ; 9901 I/O mode
+       BL   @CLS
+       CLR  R0
+       LI   R9,MSG_T6
+       BL   @PRMSG
+       LI   R7,CTAB
+       LI   R8,80
+       B    @NEXT
+
+
+*----------------------------------------------------------
+* Point R12 at 9901 pin P0 (CRU bit 16).
+*----------------------------------------------------------
+PINS   LI   R12,>0020         ; base = P0
+       RT
+
+
+*----------------------------------------------------------
+* SBO SBZ TB ON 9901 PINS
+* SBO, SBZ and TB on 9901 output pins P0-P5 read back what was
+* written. Expects 12 good reads.
+* If it fails: Output pins cannot be read back.
+*----------------------------------------------------------
+C_BIT  CLR  R3                ; good reads, expect 12
+       LI   R12,>0020
+CB1    SBO  0
+       TB   0
+       JNE  !
+       INC  R3
+!      SBZ  0
+       TB   0
+       JEQ  !
+       INC  R3
+!      INCT R12
+       CI   R12,>002C
+       JNE  CB1
+       LI   R4,12
+       RT
+
+
+*----------------------------------------------------------
+* SBO SBZ KEEP STATUS
+* SBO and SBZ leave the status register alone.
+* If it fails: Single-bit CRU writes change flags.
+*----------------------------------------------------------
+C_ST   LI   R12,>0020
+       C    R12,R12
+       STST R5
+       SBO  0
+       SBZ  0
+       STST R3
+       ANDI R3,>FC00
+       MOV  R5,R4
+       ANDI R4,>FC00
+       RT
+
+
+*----------------------------------------------------------
+* CRU DISPLACEMENT SIGNED
+* The CRU bit offset is a signed 8-bit displacement from R12.
+* If it fails: Negative offsets mishandled.
+*----------------------------------------------------------
+C_DISP LI   R12,>0024         ; bit 18
+       CLR  R3
+       SBZ  -2
+       SBZ  1
+       SBO  -2                ; bit 16
+       SBO  1                 ; bit 19
+       LI   R12,>0020
+       TB   0
+       JNE  !
+       INC  R3
+!      TB   3
+       JNE  !
+       INC  R3
+!      LI   R4,2
+       RT
+
+
+*----------------------------------------------------------
+* R12 UNUSED BITS IGNORED
+* R12 bit 15 and bits 0-2 do not take part in the CRU address.
+* If it fails: R12 not masked.
+*----------------------------------------------------------
+C_R12  LI   R12,>0020
+       SBZ  0
+       LI   R12,>E021         ; same CRU bit
+       SBO  0
+       LI   R12,>0020
+       CLR  R3
+       TB   0
+       JNE  !
+       INC  R3
+!      LI   R4,1
+       RT
+
+
+*----------------------------------------------------------
+* 9901 REPEATS EVERY 32
+* The 9901 repeats every 32 CRU bits.
+* If it fails: 9901 decoded at one place only.
+*----------------------------------------------------------
+C_MIR  CLR  R12
+       SBZ  16
+       LI   R12,>0040         ; 32 bits higher
+       SBO  16
+       CLR  R12
+       CLR  R3
+       TB   16
+       JNE  !
+       INC  R3
+!      LI   R4,1
+       RT
+
+
+*----------------------------------------------------------
+* LDCR SENDS LSB FIRST
+* LDCR sends the least significant bit to the lowest CRU address.
+* If it fails: Bit order reversed.
+*----------------------------------------------------------
+C_LSB  MOV  R11,R9
+       BL   @PINS
+       LI   R1,>0D00
+       LDCR R1,5
+       CLR  R3
+       TB   0
+       JNE  !
+       ORI  R3,1
+!      TB   1
+       JNE  !
+       ORI  R3,2
+!      TB   2
+       JNE  !
+       ORI  R3,4
+!      TB   3
+       JNE  !
+       ORI  R3,8
+!      TB   4
+       JNE  !
+       ORI  R3,16
+!      LI   R4,>000D
+       B    *R9
+
+
+*----------------------------------------------------------
+* STCR PADS WITH ZEROS
+* STCR of fewer than 8 bits right-justifies, zero fills, and leaves
+* the other register byte.
+* If it fails: Unused bits not cleared.
+*----------------------------------------------------------
+C_PAD  MOV  R11,R9
+       BL   @PINS
+       LI   R1,>3F00
+       LDCR R1,6
+       LI   R3,>AAAA
+       STCR R3,5
+       LI   R4,>1FAA          ; other byte untouched
+       B    *R9
+
+
+*----------------------------------------------------------
+* LDCR STCR 1 TO 6 BITS
+* LDCR/STCR round trips for counts 1-6.
+* If it fails: A particular bit count is wrong.
+*----------------------------------------------------------
+C_CNT  MOV  R11,R9
+       BL   @PINS
+       CLR  R3
+       LI   R5,1              ; bit count
+CC1    CLR  R1
+       LDCR R1,6
+       LI   R1,>2D00
+       MOV  R5,R6
+       SLA  R6,6
+       MOV  R6,R10
+       ORI  R6,>3001          ; LDCR R1,n
+       ORI  R10,>3402         ; STCR R2,n
+       X    R6
+       SETO R2
+       X    R10
+       MOV  R5,R0
+       LI   R4,>00FF
+       SLA  R4,0              ; ones from bit n up (R0 = n)
+       SWPB R4
+       LI   R1,>2D00
+       SZC  R4,R1
+       SRL  R2,8
+       SRL  R1,8
+       C    R1,R2
+       JNE  !
+       INC  R3
+!      INC  R5
+       CI   R5,7
+       JNE  CC1
+       LI   R4,6
+       B    *R9
+
+
+*----------------------------------------------------------
+* STCR 1 TO 8 ON KEY ROWS
+* STCR of 1-8 bits from idle keyboard rows returns all ones. Do not
+* hold a key.
+* If it fails: Wrong count handling on input, or a key held.
+*----------------------------------------------------------
+C_ROWS MOV  R11,R9
+       LI   R12,>0024
+       CLR  R1
+       LDCR R1,3              ; keyboard column 0
+       LI   R12,>002A
+       SBO  0                 ; alpha lock line released
+       LI   R12,>0006
+       CLR  R1
+CR0    SETO R2                ; wait for all keys up
+       STCR R2,8
+       CI   R2,>FFFF
+       JEQ  CR1
+       DEC  R1
+       JNE  CR0
+CR1    CLR  R3
+       LI   R5,1
+CR2    MOV  R5,R6
+       SLA  R6,6
+       ORI  R6,>3402          ; STCR R2,n
+       CLR  R2
+       X    R6
+       LI   R4,1
+       MOV  R5,R0
+       SLA  R4,0
+       DEC  R4
+       CI   R5,8
+       JNE  !
+       LI   R4,>00FF
+!      SWPB R4
+       C    R2,R4
+       JNE  !
+       INC  R3
+!      INC  R5
+       CI   R5,9
+       JNE  CR2
+       LI   R4,8
+       B    *R9
+
+
+*----------------------------------------------------------
+* LDCR *R+ STEPS 1 OR 2
+* LDCR *R+ steps 1 for up to 8 bits, 2 for 9-16.
+* If it fails: Wrong autoincrement.
+*----------------------------------------------------------
+C_LINC LI   R12,>1800
+       LI   R1,TMP
+       CLR  @TMP
+       CLR  @TMP+2
+       CLR  @TMP+4
+       LDCR *R1+,8
+       LDCR *R1+,9
+       LDCR *R1+,0            ; 16 bits
+       MOV  R1,R3
+       S    @CTMP,R3
+       LI   R4,5
+       RT
+
+*----------------------------------------------------------
+* STCR *R+ STEPS 1 OR 2
+* STCR *R+ steps 1 or 2 likewise.
+* If it fails: Wrong autoincrement.
+*----------------------------------------------------------
+C_SINC LI   R12,>1800
+       LI   R1,TMP
+       STCR *R1+,8
+       STCR *R1+,9
+       STCR *R1+,0
+       MOV  R1,R3
+       S    @CTMP,R3
+       LI   R4,5
+       RT
+CTMP   DATA TMP
+
+* each mode writes a different value and reads it back
+
+*----------------------------------------------------------
+* LDCR ALL 5 MODES
+* LDCR with each general addressing mode. Expects 5.
+* If it fails: A source mode is broken.
+*----------------------------------------------------------
+C_LMOD MOV  R11,R9
+       BL   @PINS
+       CLR  R3
+       LI   R2,>1100
+       LDCR R2,5
+       BL   @CHK
+       DATA >1100
+       LI   R1,TMP
+       LI   R0,>1200
+       MOV  R0,@TMP
+       LDCR *R1,5
+       BL   @CHK
+       DATA >1200
+       LI   R0,>0900
+       MOV  R0,@TMP
+       LDCR *R1+,5
+       BL   @CHK
+       DATA >0900
+       LI   R0,>0600
+       MOV  R0,@TMP
+       LDCR @TMP,5
+       BL   @CHK
+       DATA >0600
+       LI   R0,>1B00
+       MOV  R0,@TMP
+       LI   R4,2
+       LDCR @TMP-2(R4),5
+       BL   @CHK
+       DATA >1B00
+       LI   R4,5
+       B    *R9
+* count a match if the pins hold the word after the BL
+CHK    CLR  R6
+       STCR R6,5
+       C    R6,*R11+
+       JNE  !
+       INC  R3
+!      RT
+
+
+*----------------------------------------------------------
+* STCR ALL 5 MODES
+* STCR with each general addressing mode. Expects 5.
+* If it fails: A destination mode is broken.
+*----------------------------------------------------------
+C_SMOD MOV  R11,R9
+       BL   @PINS
+       LI   R1,>1300
+       LDCR R1,5
+       CLR  R3
+       CLR  R2
+       STCR R2,5
+       CI   R2,>1300
+       JNE  !
+       INC  R3
+!      LI   R1,TMP
+       CLR  @TMP
+       STCR *R1,5
+       BL   @CHKT
+       CLR  @TMP
+       STCR *R1+,5
+       BL   @CHKT
+       CLR  @TMP
+       STCR @TMP,5
+       BL   @CHKT
+       CLR  @TMP
+       LI   R4,2
+       STCR @TMP-2(R4),5
+       BL   @CHKT
+       LI   R4,5
+       B    *R9
+CHKT   MOV  @TMP,R0
+       CI   R0,>1300
+       JNE  !
+       INC  R3
+!      RT
+
+
+*----------------------------------------------------------
+* LDCR BYTE AT ODD ADDRESS
+* Byte LDCR from an odd address takes the low byte.
+* If it fails: Even byte used.
+*----------------------------------------------------------
+C_ODD  MOV  R11,R9
+       BL   @PINS
+       LI   R0,>0015
+       MOV  R0,@TMP
+       LDCR @TMP+1,5
+       CLR  R3
+       STCR R3,5
+       LI   R4,>1500
+       B    *R9
+
+
+*----------------------------------------------------------
+* LDCR BYTE STATUS, PARITY
+* Byte LDCR sets L>, A>, EQ and odd parity.
+* If it fails: LDCR status wrong.
+*----------------------------------------------------------
+C_LST  LI   R12,>1800
+       LI   R1,>0100
+       LDCR R1,8
+       STST R3
+       ANDI R3,>E400          ; L> A> and odd parity
+       LI   R1,>0000
+       LDCR R1,8
+       STST R5
+       ANDI R5,>2000          ; EQ
+       SRL  R5,8
+       SOC  R5,R3
+       LI   R4,>C420
+       RT
+
+
+*----------------------------------------------------------
+* LDCR WORD STATUS
+* Word LDCR sets L> and A>.
+* If it fails: LDCR status wrong.
+*----------------------------------------------------------
+C_LSTW LI   R12,>1800
+       LI   R1,>0001
+       LDCR R1,9
+       STST R3
+       ANDI R3,>E000
+       LI   R4,>C000
+       RT
+
+
+*----------------------------------------------------------
+* STCR STATUS, PARITY
+* STCR sets flags and parity from the stored byte.
+* If it fails: STCR status wrong.
+*----------------------------------------------------------
+C_SST  MOV  R11,R9
+       BL   @PINS
+       LI   R1,>0100
+       LDCR R1,5
+       CLR  R2
+       STCR R2,5
+       STST R3
+       ANDI R3,>E400
+       LI   R4,>C400
+       B    *R9
+
+
+*----------------------------------------------------------
+* 9901 TIMER COUNTS DOWN
+* The 9901 clock mode decrementer counts down.
+* If it fails: Timer missing or frozen.
+*----------------------------------------------------------
+C_TIM  CLR  R12
+       SBZ  3                 ; no timer interrupt
+       LI   R1,>7FFF          ; clock mode + >3FFF
+       LDCR R1,15
+       SBZ  0                 ; start
+       LI   R1,200
+!      DEC  R1
+       JNE  -!
+       SBO  0                 ; freeze the read register
+       STCR R2,15
+       SBZ  0
+       LI   R1,200
+!      DEC  R1
+       JNE  -!
+       SBO  0
+       STCR R5,15
+       LI   R1,>0001          ; clock value 0 stops it
+       LDCR R1,15
+       SBZ  0
+       SRL  R2,1
+       SRL  R5,1
+       CLR  R3
+       C    R5,R2             ; later reading is lower
+       JHE  !
+       INC  R3
+!      LI   R4,1
+       RT
+
+
+*----------------------------------------------------------
+* CKON CKOF LREX HARMLESS
+* CKON, CKOF and LREX change no registers or status.
+* If it fails: External instructions have side effects or are illegal.
+*----------------------------------------------------------
+C_EXT  LI   R1,>1234
+       C    R1,R1
+       STST R5
+       CKON
+       CKOF
+       LREX
+       STST R6
+       CLR  R3
+       C    R5,R6
+       JNE  !
+       CI   R1,>1234
+       JNE  !
+       INC  R3
+!      LI   R4,1
+       RT
+
+
+*----------------------------------------------------------
+* STWP STORES WP
+* STWP returns the workspace pointer.
+* If it fails: STWP wrong.
+*----------------------------------------------------------
+C_STWP LWPI >83A0
+       STWP R3
+       MOV  R3,@TMP
+       LWPI >8300
+       MOV  @TMP,R3
+       LI   R4,>83A0
+       RT
+
+MSG_T6 STRI 'CRU AND CONTROL OPCODES        GOT  EXP'
+       EVEN
+CTAB
+       DATA Z0,C_BIT
+       DATA Z1,C_ST
+       DATA Z2,C_DISP
+       DATA Z3,C_R12
+       DATA Z4,C_MIR
+       DATA Z5,C_LSB
+       DATA Z6,C_PAD
+       DATA Z7,C_CNT
+       DATA Z8,C_ROWS
+       DATA Z9,C_LINC
+       DATA Z10,C_SINC
+       DATA Z11,C_LMOD
+       DATA Z12,C_SMOD
+       DATA Z13,C_ODD
+       DATA Z14,C_LST
+       DATA Z15,C_LSTW
+       DATA Z16,C_SST
+       DATA Z17,C_TIM
+       DATA Z18,C_EXT
+       DATA Z19,C_STWP
+       DATA 0
+Z0     TEXT 'SBO SBZ TB ON 9901 PINS   '
+Z1     TEXT 'SBO SBZ KEEP STATUS       '
+Z2     TEXT 'CRU DISPLACEMENT SIGNED   '
+Z3     TEXT 'R12 UNUSED BITS IGNORED   '
+Z4     TEXT '9901 REPEATS EVERY 32     '
+Z5     TEXT 'LDCR SENDS LSB FIRST      '
+Z6     TEXT 'STCR PADS WITH ZEROS      '
+Z7     TEXT 'LDCR STCR 1 TO 6 BITS     '
+Z8     TEXT 'STCR 1 TO 8 ON KEY ROWS   '
+Z9     TEXT 'LDCR *R+ STEPS 1 OR 2     '
+Z10    TEXT 'STCR *R+ STEPS 1 OR 2     '
+Z11    TEXT 'LDCR ALL 5 MODES          '
+Z12    TEXT 'STCR ALL 5 MODES          '
+Z13    TEXT 'LDCR BYTE AT ODD ADDRESS  '
+Z14    TEXT 'LDCR BYTE STATUS, PARITY  '
+Z15    TEXT 'LDCR WORD STATUS          '
+Z16    TEXT 'STCR STATUS, PARITY       '
+Z17    TEXT '9901 TIMER COUNTS DOWN    '
+Z18    TEXT 'CKON CKOF LREX HARMLESS   '
+Z19    TEXT 'STWP STORES WP            '
+       EVEN
+
+***********************************************************
+       BANK 7
+
+
+*----------------------------------------------------------
+* Page 7: CPU edge cases.
+*----------------------------------------------------------
+SUITE7 MOV R11,@RUNRET
+       LI   R0,VTAL+6
+       MOV  R0,@CATP
+       CLR  @>83C4
+       CLR  @>83C2
+       BL   @CLS
+       CLR  R0
+       LI   R9,MSG_T7
+       BL   @PRMSG
+       LI   R7,TAB7
+       LI   R8,80
+       B    @NEXT
+
+
+*----------------------------------------------------------
+* MOV *R1+,R1
+* MOV *R1+,R1: the loaded value replaces the stepped pointer.
+* If it fails: Increment applied after the store.
+*----------------------------------------------------------
+E_1    LI   R4,>1357
+       MOV  R4,@TMP
+       LI   R1,TMP
+       MOV  *R1+,R1           ; loaded value wins over increment
+       MOV  R1,R3
+       RT
+
+*----------------------------------------------------------
+* MOV R1,*R1+
+* MOV R1,*R1+: the source is read before the step.
+* If it fails: Stepped value is stored.
+*----------------------------------------------------------
+E_2    CLR  @TMP
+       LI   R1,TMP
+       MOV  R1,*R1+           ; source read before the increment
+       MOV  @TMP,R3
+       LI   R4,TMP
+       RT
+
+*----------------------------------------------------------
+* A *R1+,R1
+* A *R1+,R1 adds to the stepped R1.
+* If it fails: Operand order wrong.
+*----------------------------------------------------------
+E_3    LI   R0,>0100
+       MOV  R0,@TMP
+       LI   R1,TMP
+       A    *R1+,R1
+       MOV  R1,R3
+       LI   R4,TMP+2+>0100
+       RT
+
+*----------------------------------------------------------
+* RUN JUST-WRITTEN CODE
+* Writes an instruction into RAM just ahead of execution and runs it.
+* If it fails: Instructions are prefetched or cached.
+*----------------------------------------------------------
+E_4    LI   R0,>C802          ; MOV R2,@>8364
+       MOV  R0,@>8360
+       LI   R0,>8364
+       MOV  R0,@>8362
+       LI   R0,>0584          ; INC R4, to be overwritten
+       MOV  R0,@>8364
+       LI   R0,>045B
+       MOV  R0,@>8366
+       MOV  R11,R9
+       CLR  R3
+       CLR  R4
+       LI   R2,>0583          ; INC R3
+       BL   @>8360
+       LI   R4,1
+       B    *R9
+
+*----------------------------------------------------------
+* REGISTERS ARE MEMORY
+* Writing >8306 changes R3.
+* If it fails: Registers are cached outside memory.
+*----------------------------------------------------------
+E_5    LI   R4,>2468
+       MOV  R4,@>8306         ; that is R3
+       RT
+
+*----------------------------------------------------------
+* INDEX ADDRESS WRAPS 64K
+* @>FFFE(R1) wraps around 64K.
+* If it fails: Indexed address not truncated to 16 bits.
+*----------------------------------------------------------
+E_6    LI   R4,>9ABC
+       MOV  R4,@TMP
+       LI   R1,TMP+2
+       MOV  @>FFFE(R1),R3
+       RT
+
+*----------------------------------------------------------
+* MPY >FFFF BY >FFFF
+* >FFFF times >FFFF gives >FFFE0001.
+* If it fails: MPY is signed or truncated.
+*----------------------------------------------------------
+E_7    LI   R1,>FFFF
+       LI   R2,>FFFF
+       MPY  R1,R2
+       LI   R4,1              ; low word
+       CI   R2,>FFFE          ; high word
+       JEQ  !
+       MOV  R2,R3
+       LI   R4,>FFFE
+!      EVEN
+       RT
+
+*----------------------------------------------------------
+* DIV BY ZERO OVERFLOWS
+* DIV by zero sets OV and changes nothing.
+* If it fails: Divide by zero not handled.
+*----------------------------------------------------------
+E_8    CLR  R1
+       CLR  R2
+       LI   R3,>1234
+       DIV  R1,R2
+       JNO  !
+       LI   R4,>1234
+       RT
+!      CLR  R3
+       LI   R4,1
+       RT
+
+*----------------------------------------------------------
+* DIV LARGEST QUOTIENT
+* Largest legal quotient >FFFF with remainder >FFFE.
+* If it fails: 32-bit divide overflows internally.
+*----------------------------------------------------------
+E_9    LI   R1,>FFFF
+       LI   R2,>FFFE
+       LI   R3,>FFFF
+       DIV  R1,R2
+       LI   R4,>FFFE          ; remainder
+       CI   R2,>FFFF          ; quotient
+       JEQ  !
+       MOV  R2,R3
+       LI   R4,>FFFF
+!      RT
+
+*----------------------------------------------------------
+* DIV R15 SPILLS PAST WS
+* DIV with R15 uses the word after the workspace for the remainder.
+* If it fails: Register 16 wraps.
+*----------------------------------------------------------
+E_10   LI   R4,>000A
+       MOV  R4,@>8320
+       CLR  R15
+       LI   R1,3
+       DIV  R1,R15
+       MOV  @>8320,R3         ; remainder
+       LI   R4,1
+       CI   R15,3
+       JEQ  !
+       MOV  R15,R3
+       LI   R4,3
+!      RT
+
+*----------------------------------------------------------
+* X OF AN X
+* X of an X instruction executes the inner target.
+* If it fails: Nested X not supported.
+*----------------------------------------------------------
+E_11   LI   R1,>0482          ; X R2
+       LI   R2,>0583          ; INC R3
+       CLR  R3
+       X    R1
+       LI   R4,1
+       RT
+
+*----------------------------------------------------------
+* OVERLAPPING WORKSPACES
+* Workspaces two bytes apart share registers.
+* If it fails: Workspaces are copied rather than addressed.
+*----------------------------------------------------------
+E_12   LWPI >83A0
+       LI   R1,>5A5A
+       LWPI >83A2             ; our R0 is the old R1
+       MOV  R0,@TMP
+       LWPI >8300
+       MOV  @TMP,R3
+       LI   R4,>5A5A
+       RT
+
+*----------------------------------------------------------
+* RTWP RESTORES INT MASK
+* RTWP restores the interrupt mask from R15.
+* If it fails: Mask not restored.
+*----------------------------------------------------------
+E_13   MOVB @VDPSTA,R0
+       LI   R13,>8300
+       LI   R14,E13B
+       LI   R15,>0005
+       RTWP
+E13B   STST R3
+       LIMI 0
+       ANDI R3,>000F
+       LI   R4,5
+       RT
+
+*----------------------------------------------------------
+* SWPB ODD ADDRESS
+* SWPB on an odd address swaps the containing word.
+* If it fails: Address not masked.
+*----------------------------------------------------------
+E_14   LI   R0,>12EF
+       MOV  R0,@TMP
+       SWPB @TMP+1
+       MOV  @TMP,R3
+       LI   R4,>EF12
+       RT
+
+*----------------------------------------------------------
+* B *R11+ STEPS R11
+* B *R11+ branches and steps R11.
+* If it fails: Autoincrement skipped on branch.
+*----------------------------------------------------------
+E_15   MOV  R11,R9
+       LI   R11,E15B
+       B    *R11+
+E15B   MOV  R11,R3
+       LI   R4,E15B+2
+       B    *R9
+
+MSG_T7 STRI 'CPU EDGE CASES                 GOT  EXP'
+       EVEN
+TAB7
+       DATA EN0,E_1
+       DATA EN1,E_2
+       DATA EN2,E_3
+       DATA EN3,E_4
+       DATA EN4,E_5
+       DATA EN5,E_6
+       DATA EN6,E_7
+       DATA EN7,E_8
+       DATA EN8,E_9
+       DATA EN9,E_10
+       DATA EN10,E_11
+       DATA EN11,E_12
+       DATA EN12,E_13
+       DATA EN13,E_14
+       DATA EN14,E_15
+       DATA 0
+EN0   TEXT 'MOV *R1+,R1               '
+EN1   TEXT 'MOV R1,*R1+               '
+EN2   TEXT 'A *R1+,R1                 '
+EN3   TEXT 'RUN JUST-WRITTEN CODE     '
+EN4   TEXT 'REGISTERS ARE MEMORY      '
+EN5   TEXT 'INDEX ADDRESS WRAPS 64K   '
+EN6   TEXT 'MPY >FFFF BY >FFFF        '
+EN7   TEXT 'DIV BY ZERO OVERFLOWS     '
+EN8   TEXT 'DIV LARGEST QUOTIENT      '
+EN9   TEXT 'DIV R15 SPILLS PAST WS    '
+EN10  TEXT 'X OF AN X                 '
+EN11  TEXT 'OVERLAPPING WORKSPACES    '
+EN12  TEXT 'RTWP RESTORES INT MASK    '
+EN13  TEXT 'SWPB ODD ADDRESS          '
+EN14  TEXT 'B *R11+ STEPS R11         '
+       EVEN
+
+***********************************************************
+       BANK 8
+
+
+*----------------------------------------------------------
+* Page 8: VDP memory and registers.
+*----------------------------------------------------------
+SUITE8 MOV R11,@RUNRET
+       LI   R0,VTAL+36
+       MOV  R0,@CATP
+       CLR  @>83C4
+       CLR  @>83C2
+       BL   @CLS
+       CLR  R0
+       LI   R9,MSG_T8
+       BL   @PRMSG
+       LI   R7,TAB8
+       LI   R8,80
+       B    @NEXT
+
+VRADR  EQU  >8800
+* R0 = VRAM address
+
+*----------------------------------------------------------
+* Set VRAM write (VSETW) or read (VSETR) address from R0.
+*----------------------------------------------------------
+VSETW  ORI  R0,VDPWM
+VSETR  SWPB R0
+       MOVB R0,@VDPWA
+       SWPB R0
+       MOVB R0,@VDPWA
+       NOP
+       RT
+
+
+*----------------------------------------------------------
+* ALL 16K VRAM, NO ALIASING
+* Every one of the 16K VRAM bytes is inverted, checked and restored,
+* then each address line is checked against >0000. Got is the error
+* count.
+* If it fails: VRAM missing, smaller than 16K, or aliased.
+*----------------------------------------------------------
+W_1    MOV  R11,R9            ; all 16K, restored as we go
+       CLR  R3                ; errors
+       CLR  R1
+W1L    MOV  R1,R0
+       BL   @VSETR
+       MOVB @VRADR,R2         ; original
+       MOV  R1,R0
+       BL   @VSETW
+       MOV  R2,R4
+       INV  R4
+       MOVB R4,@VDPWD
+       MOV  R1,R0
+       BL   @VSETR
+       CB   @VRADR,R4
+       JEQ  !
+       INC  R3
+!      MOV  R1,R0
+       BL   @VSETW
+       MOVB R2,@VDPWD
+       INC  R1
+       CI   R1,>4000
+       JNE  W1L
+       LI   R1,1              ; no address line may alias >0000
+W1A    CLR  R4
+       CLR  R0
+       BL   @VSETR
+       MOVB @VRADR,R2
+       MOV  R1,R0
+       BL   @VSETR
+       MOVB @VRADR,R5
+       CLR  R0
+       BL   @VSETW
+       LI   R0,>5500
+       MOVB R0,@VDPWD
+       MOV  R1,R0
+       BL   @VSETW
+       LI   R0,>AA00
+       MOVB R0,@VDPWD
+       CLR  R0
+       BL   @VSETR
+       MOVB @VRADR,R4
+       CI   R4,>5500
+       JEQ  !
+       INC  R3
+!      MOV  R1,R0
+       BL   @VSETW
+       MOVB R5,@VDPWD
+       CLR  R0
+       BL   @VSETW
+       MOVB R2,@VDPWD
+       SLA  R1,1
+       CI   R1,>4000
+       JNE  W1A
+       CLR  R4
+       B    *R9
+
+
+*----------------------------------------------------------
+* VRAM ADDRESS WRAPS 16K
+* The VRAM address wraps from >3FFF to >0000.
+* If it fails: Address does not wrap at 14 bits.
+*----------------------------------------------------------
+W_2    MOV  R11,R9
+       CLR  R0
+       BL   @VSETR
+       MOVB @VRADR,R6         ; save screen byte 0
+       LI   R0,>3FFF
+       BL   @VSETW
+       LI   R0,>5A00
+       MOVB R0,@VDPWD
+       LI   R0,>A500
+       MOVB R0,@VDPWD         ; lands at >0000
+       LI   R0,>3FFF
+       BL   @VSETR
+       CLR  R3
+       CLR  R5
+       MOVB @VRADR,R3
+       NOP
+       MOVB @VRADR,R5
+       SRL  R5,8
+       SOC  R5,R3
+       CLR  R0
+       BL   @VSETW
+       MOVB R6,@VDPWD
+       LI   R4,>5AA5
+       B    *R9
+
+
+*----------------------------------------------------------
+* VRAM READ AUTOINCREMENT
+* Data reads step the address.
+* If it fails: No autoincrement on read.
+*----------------------------------------------------------
+W_3    MOV  R11,R9
+       LI   R0,>2000
+       BL   @VSETW
+       LI   R0,>1100
+       MOVB R0,@VDPWD
+       LI   R0,>2200
+       MOVB R0,@VDPWD
+       LI   R0,>3300
+       MOVB R0,@VDPWD
+       LI   R0,>2000
+       BL   @VSETR
+       CLR  R3
+       MOVB @VRADR,R3
+       NOP
+       AB   @VRADR,R3
+       NOP
+       AB   @VRADR,R3
+       LI   R4,>6600
+       B    *R9
+
+* writing data also loads the read-ahead buffer
+
+*----------------------------------------------------------
+* WRITE FILLS READ BUFFER
+* A data write also loads the read-ahead buffer.
+* If it fails: Read-ahead buffer not modelled.
+*----------------------------------------------------------
+W_4    MOV  R11,R9
+       LI   R0,>2100
+       BL   @VSETW
+       LI   R0,>C300
+       MOVB R0,@VDPWD
+       NOP
+       CLR  R3
+       MOVB @VRADR,R3
+       LI   R4,>C300
+       B    *R9
+
+* half an address, then a status / data read, then a full one
+
+*----------------------------------------------------------
+* STATUS READ RESETS LATCH
+* A status read resets the two-byte address latch.
+* If it fails: Latch state survives a status read.
+*----------------------------------------------------------
+W_5    MOV  R11,R9
+       BL   @W56SET
+       MOVB @VDPSTA,R0
+       JMP  W56
+
+*----------------------------------------------------------
+* DATA READ RESETS LATCH
+* A data read resets the latch too.
+* If it fails: Latch state survives a data read.
+*----------------------------------------------------------
+W_6    MOV  R11,R9
+       BL   @W56SET
+       MOVB @VRADR,R0
+W56    LI   R0,>2200
+       BL   @VSETR
+       CLR  R3
+       MOVB @VRADR,R3
+       LI   R4,>7E00
+       B    *R9
+W56SET MOV  R11,R10
+       LI   R0,>2200
+       BL   @VSETW
+       LI   R0,>7E00
+       MOVB R0,@VDPWD
+       CLR  R0
+       MOVB R0,@VDPWA         ; first byte only
+       B    *R10
+
+
+*----------------------------------------------------------
+* REGISTER NUMBER IS 3 BITS
+* Register numbers use 3 bits, so register 9 is register 1. An F18A
+* may differ by design.
+* If it fails: Register number not masked.
+*----------------------------------------------------------
+W_7    MOV  R11,R9
+       LI   R0,>81C0          ; interrupt off
+       BL   @VREG
+       LI   R0,>89E0          ; "register 9" is register 1
+       BL   @VREG
+       BL   @VWAIT            ; R3=1 if the line fired
+       LI   R4,1
+       JMP  WDONE
+
+*----------------------------------------------------------
+* INT OFF: FLAG, NO LINE
+* With interrupts off the frame flag sets but the line stays inactive.
+* If it fails: Interrupt raised regardless of register 1.
+*----------------------------------------------------------
+W_8    MOV  R11,R9
+       BL   @WFLAG
+       CLR  R3
+       TB   2                 ; high = no interrupt
+       JNE  !
+       INC  R3
+!      MOVB @VDPSTA,R0
+       JGT  !
+       JEQ  !
+       INCT R3                ; flag was set
+!      LI   R4,3
+       JMP  WDONE
+
+*----------------------------------------------------------
+* INT ON WITH FLAG SET
+* Enabling interrupts while the flag is set raises the line at once.
+* If it fails: Interrupt only generated at the next frame.
+*----------------------------------------------------------
+W_9    MOV  R11,R9
+       BL   @WFLAG
+       LI   R0,>81E0          ; enable with the flag pending
+       BL   @VREG
+       CLR  R3
+       TB   2
+       JEQ  !
+       INC  R3
+!      LI   R4,1
+WDONE  LI   R0,>81F0
+       BL   @VREG
+       MOVB @VDPSTA,R0
+       B    *R9
+* interrupt off, then wait long enough for the frame flag
+WFLAG  MOV  R11,R10
+       CLR  R12
+       SBZ  0
+       SBO  2
+       LI   R0,>81C0
+       BL   @VREG
+       MOVB @VDPSTA,R0
+       LI   R1,>2000          ; well over one frame
+!      DEC  R1
+       JNE  -!
+       B    *R10
+
+MSG_T8 STRI 'TMS9918 MEMORY AND REGISTERS   GOT  EXP'
+       EVEN
+TAB8
+       DATA WN0,W_1
+       DATA WN1,W_2
+       DATA WN2,W_3
+       DATA WN3,W_4
+       DATA WN4,W_5
+       DATA WN5,W_6
+       DATA WN6,W_7
+       DATA WN7,W_8
+       DATA WN8,W_9
+       DATA 0
+WN0   TEXT 'ALL 16K VRAM, NO ALIASING '
+WN1   TEXT 'VRAM ADDRESS WRAPS 16K    '
+WN2   TEXT 'VRAM READ AUTOINCREMENT   '
+WN3   TEXT 'WRITE FILLS READ BUFFER   '
+WN4   TEXT 'STATUS READ RESETS LATCH  '
+WN5   TEXT 'DATA READ RESETS LATCH    '
+WN6   TEXT 'REGISTER NUMBER IS 3 BITS '
+WN7   TEXT 'INT OFF: FLAG, NO LINE    '
+WN8   TEXT 'INT ON WITH FLAG SET      '
+       EVEN
+
+***********************************************************
+       BANK 9
+
+
+*----------------------------------------------------------
+* Page 9: sprite collisions.
+*----------------------------------------------------------
+SUITE9 MOV R11,@RUNRET
+       LI   R0,VTAL+36
+       MOV  R0,@CATP
+       CLR  @>83C4
+       CLR  @>83C2
+       BL   @CLS
+       CLR  R0
+       LI   R9,MSG_T9
+       BL   @PRMSG
+       LI   R7,TAB9
+       LI   R8,80
+       B    @NEXT
+
+*----------------------------------------------------------
+* HIT: SPRITES OVERLAP
+* Two overlapping sprites collide.
+* If it fails: Collision detection missing.
+*----------------------------------------------------------
+P_0    LI   R6,PD0
+       B    @SPR
+
+*----------------------------------------------------------
+* NO HIT: ONLY TOUCHING
+* Sprites that only touch do not collide.
+* If it fails: Bounding box off by one.
+*----------------------------------------------------------
+P_1    LI   R6,PD1
+       B    @SPR
+
+*----------------------------------------------------------
+* NO HIT: BLANK PATTERN
+* A blank pattern cannot collide.
+* If it fails: Boxes compared, not pixels.
+*----------------------------------------------------------
+P_2    LI   R6,PD2
+       B    @SPR
+
+*----------------------------------------------------------
+* HIT: TRANSPARENT SPRITES
+* Transparent (colour 0) sprites still collide.
+* If it fails: Transparent sprites skipped.
+*----------------------------------------------------------
+P_3    LI   R6,PD3
+       B    @SPR
+
+*----------------------------------------------------------
+* NO HIT: BOTH OFF LEFT
+* Two sprites entirely off the left edge (early clock) give no hit on
+* real hardware.
+* If it fails: Off-screen pixels are being compared.
+*----------------------------------------------------------
+P_4    LI   R6,PD4
+       B    @SPR
+
+*----------------------------------------------------------
+* HIT: EARLY CLOCK IS -32
+* The early clock bit shifts a sprite 32 pixels left.
+* If it fails: Early clock ignored in collisions.
+*----------------------------------------------------------
+P_5    LI   R6,PD5
+       B    @SPR
+
+*----------------------------------------------------------
+* HIT: Y >FF IS TOP LINE
+* Y=>FF is the top line, so it overlaps a sprite at Y=3.
+* If it fails: No vertical wrap.
+*----------------------------------------------------------
+P_6    LI   R6,PD6
+       B    @SPR
+
+*----------------------------------------------------------
+* NO HIT: AFTER >D0
+* Sprites after the >D0 terminator are not processed.
+* If it fails: Terminator ignored.
+*----------------------------------------------------------
+P_7    LI   R6,PD7
+       B    @SPR
+
+*----------------------------------------------------------
+* NO HIT: HIDDEN 5TH
+* A fifth sprite on a line is not drawn and cannot collide.
+* If it fails: No four-per-line limit.
+*----------------------------------------------------------
+P_8    LI   R6,PD8
+       B    @SPR
+
+*----------------------------------------------------------
+* HIT: MAGNIFIED REACHES
+* Magnified sprites reach twice as far.
+* If it fails: Magnify ignored in collisions.
+*----------------------------------------------------------
+P_9    LI   R6,PD9
+       B    @SPR
+
+*----------------------------------------------------------
+* HIT: 16X16 REACHES
+* 16x16 sprites reach 16 pixels.
+* If it fails: Size bit ignored in collisions.
+*----------------------------------------------------------
+P_10   LI   R6,PD10
+       B    @SPR
+
+*----------------------------------------------------------
+* NO HIT: SCREEN BLANKED
+* A blanked screen reports no collision.
+* If it fails: Sprites processed while blanked.
+*----------------------------------------------------------
+P_11   LI   R6,PD11
+       B    @SPR
+
+*----------------------------------------------------------
+* NO HIT: TEXT MODE
+* Text mode has no sprites.
+* If it fails: Sprites processed in text mode.
+*----------------------------------------------------------
+P_12   LI   R6,PD12
+       B    @SPR
+
+*----------------------------------------------------------
+* SPRITE TABLE REG MASKS
+* Unused bits of the sprite table registers are ignored.
+* If it fails: Registers 5 and 6 not masked.
+*----------------------------------------------------------
+P_13   LI   R6,PD13
+       B    @SPR
+
+* R6 -> R1, R5, R6 register words, expected, SAT length, SAT
+
+*----------------------------------------------------------
+* Generic sprite collision test. R6 -> R1,R5,R6 register words,
+* expected, length, attributes.
+*----------------------------------------------------------
+SPR    MOV  R11,R9
+       CLR  R0                ; patterns at >1800
+       MOVB R0,@VDPWA
+       LI   R0,>5800
+       MOVB R0,@VDPWA
+       LI   R1,32             ; patterns 0-3 solid
+       LI   R0,>FF00
+!      MOVB R0,@VDPWD
+       DEC  R1
+       JNE  -!
+       LI   R1,32             ; patterns 4-7 blank
+       CLR  R0
+!      MOVB R0,@VDPWD
+       DEC  R1
+       JNE  -!
+       CLR  R0                ; attributes at >1000
+       MOVB R0,@VDPWA
+       LI   R0,>5000
+       MOVB R0,@VDPWA
+       MOV  R6,R5
+       AI   R5,10
+       MOV  @8(R6),R1
+!      MOVB *R5+,@VDPWD
+       DEC  R1
+       JNE  -!
+       MOV  @2(R6),R0
+       BL   @VREG
+       MOV  @4(R6),R0
+       BL   @VREG
+       MOV  *R6,R0
+       BL   @VREG
+       BL   @VWAIT
+       BL   @VWAIT            ; one clean frame
+       CLR  R3
+       MOVB @VDPSTA,R0
+       SLA  R0,2              ; coincidence bit
+       JGT  !
+       JEQ  !
+       INC  R3
+!      MOV  @6(R6),R4
+       LI   R0,>81F0
+       BL   @VREG
+       B    *R9
+PD0   DATA >81E0,>8520,>8603,1,9
+       BYTE >32,>3C,>00,>0F,>34,>3E,>00,>0F,>D0
+       EVEN
+PD1   DATA >81E0,>8520,>8603,0,9
+       BYTE >32,>3C,>00,>0F,>32,>44,>00,>0F,>D0
+       EVEN
+PD2   DATA >81E0,>8520,>8603,0,9
+       BYTE >32,>3C,>00,>0F,>32,>3C,>04,>0F,>D0
+       EVEN
+PD3   DATA >81E0,>8520,>8603,1,9
+       BYTE >32,>3C,>00,>00,>32,>3C,>00,>00,>D0
+       EVEN
+PD4   DATA >81E0,>8520,>8603,0,9
+       BYTE >32,>0A,>00,>8F,>32,>0A,>00,>8F,>D0
+       EVEN
+PD5   DATA >81E0,>8520,>8603,1,9
+       BYTE >32,>28,>00,>8F,>32,>08,>00,>0F,>D0
+       EVEN
+PD6   DATA >81E0,>8520,>8603,1,9
+       BYTE >FF,>3C,>00,>0F,>03,>3C,>00,>0F,>D0
+       EVEN
+PD7   DATA >81E0,>8520,>8603,0,13
+       BYTE >32,>3C,>00,>0F,>D0,>00,>00,>00,>32,>3C,>00,>0F,>D0
+       EVEN
+PD8   DATA >81E0,>8520,>8603,0,21
+       BYTE >32,>3C,>00,>0F,>32,>5A,>00,>0F,>32,>78,>00,>0F,>32,>96,>00,>0F,>32,>3C,>00,>0F,>D0
+       EVEN
+PD9   DATA >81E1,>8520,>8603,1,9
+       BYTE >32,>3C,>00,>0F,>32,>48,>00,>0F,>D0
+       EVEN
+PD10  DATA >81E2,>8520,>8603,1,9
+       BYTE >32,>3C,>00,>0F,>32,>48,>00,>0F,>D0
+       EVEN
+PD11  DATA >81A0,>8520,>8603,0,9
+       BYTE >32,>3C,>00,>0F,>32,>3C,>00,>0F,>D0
+       EVEN
+PD12  DATA >81F0,>8520,>8603,0,9
+       BYTE >32,>3C,>00,>0F,>32,>3C,>00,>0F,>D0
+       EVEN
+PD13  DATA >81E0,>85A0,>86FB,1,9
+       BYTE >32,>3C,>00,>0F,>32,>3C,>00,>0F,>D0
+       EVEN
+
+MSG_T9 STRI 'TMS9918 SPRITES                GOT  EXP'
+       EVEN
+TAB9
+       DATA SSN0,P_0
+       DATA SSN1,P_1
+       DATA SSN2,P_2
+       DATA SSN3,P_3
+       DATA SSN4,P_4
+       DATA SSN5,P_5
+       DATA SSN6,P_6
+       DATA SSN7,P_7
+       DATA SSN8,P_8
+       DATA SSN9,P_9
+       DATA SSN10,P_10
+       DATA SSN11,P_11
+       DATA SSN12,P_12
+       DATA SSN13,P_13
+       DATA 0
+SSN0   TEXT 'HIT: SPRITES OVERLAP      '
+SSN1   TEXT 'NO HIT: ONLY TOUCHING     '
+SSN2   TEXT 'NO HIT: BLANK PATTERN     '
+SSN3   TEXT 'HIT: TRANSPARENT SPRITES  '
+SSN4   TEXT 'NO HIT: BOTH OFF LEFT     '
+SSN5   TEXT 'HIT: EARLY CLOCK IS -32   '
+SSN6   TEXT 'HIT: Y >FF IS TOP LINE    '
+SSN7   TEXT 'NO HIT: AFTER >D0         '
+SSN8   TEXT 'NO HIT: HIDDEN 5TH        '
+SSN9   TEXT 'HIT: MAGNIFIED REACHES    '
+SSN10  TEXT 'HIT: 16X16 REACHES        '
+SSN11  TEXT 'NO HIT: SCREEN BLANKED    '
+SSN12  TEXT 'NO HIT: TEXT MODE         '
+SSN13  TEXT 'SPRITE TABLE REG MASKS    '
+       EVEN
+
+***********************************************************
+       BANK 10
+
+
+*----------------------------------------------------------
+* Page 10: speech synthesizer.
+*----------------------------------------------------------
+SUITE10 MOV R11,@RUNRET
+       LI   R0,VTAL+42
+       MOV  R0,@CATP
+       CLR  @>83C4
+       CLR  @>83C2
+       BL   @CLS
+       CLR  R0
+       LI   R9,MSG_T10
+       BL   @PRMSG
+       LI   R1,SPCOD          ; reader must run from scratchpad
+       LI   R2,>8360
+!      MOV  *R1+,*R2+
+       CI   R1,SPEND
+       JNE  -!
+       LI   R7,TAB10
+       LI   R8,80
+       B    @NEXT
+
+SPWR   EQU  >9400
+SPB    EQU  >8372
+
+*----------------------------------------------------------
+* Speech port reader. Copied to scratchpad, because it must not run
+* from 8-bit memory.
+*----------------------------------------------------------
+SPCOD  MOVB @>9000,@SPB
+       SRC  R6,12             ; let the synthesizer settle
+       RT
+SPEND
+
+* R0 high byte = command
+
+*----------------------------------------------------------
+* Send the byte in R0 to the synthesizer and pause.
+*----------------------------------------------------------
+SPCMD  MOVB R0,@SPWR
+       LI   R1,100
+!      DEC  R1
+       JNE  -!
+       RT
+* Read a byte (status, or data after Read Byte) into R3 high
+
+*----------------------------------------------------------
+* Read status or data into the high byte of R3.
+*----------------------------------------------------------
+SPRD   MOV  R11,R10
+       BL   @>8360
+       CLR  R3
+       MOVB @SPB,R3
+       B    *R10
+SPRST  MOV  R11,R5
+       LI   R0,>7000
+       BL   @SPCMD
+       LI   R1,>0400
+!      DEC  R1
+       JNE  -!
+       B    *R5
+* load ROM address R2 (0-15 only)
+
+*----------------------------------------------------------
+* Load speech ROM address R2 (0-15).
+*----------------------------------------------------------
+SPADR  MOV  R11,R5
+       MOV  R2,R0
+       SLA  R0,8
+       ORI  R0,>4000
+       BL   @SPCMD
+       LI   R4,4
+!      LI   R0,>4000
+       BL   @SPCMD
+       DEC  R4
+       JNE  -!
+       B    *R5
+SPBYTE MOV  R11,R5
+       LI   R0,>1000          ; Read Byte
+       BL   @SPCMD
+       BL   @SPRD
+       B    *R5
+* Every test first looks for the >AA at address 0
+
+*----------------------------------------------------------
+* Guard for speech tests: SKIP unless the ROM answers.
+*----------------------------------------------------------
+NEEDSP MOV  R11,R13
+       BL   @SPRST
+       CLR  R2
+       BL   @SPADR
+       BL   @SPBYTE
+       CI   R3,>AA00
+       JEQ  !
+       B    @SKIP
+!      B    *R13
+
+
+*----------------------------------------------------------
+* SPEECH ROM BYTE 0 IS >AA
+* Reads >AA from speech ROM address 0. All speech tests SKIP if it is
+* not found.
+* If it fails: Speech ROM not readable.
+*----------------------------------------------------------
+K_1    MOV  R11,R9
+       BL   @NEEDSP
+       LI   R4,>AA00
+       B    *R9
+
+*----------------------------------------------------------
+* ROM ADDRESS STEPS ON
+* The ROM address steps after each byte.
+* If it fails: No autoincrement.
+*----------------------------------------------------------
+K_2    MOV  R11,R9
+       BL   @NEEDSP
+       BL   @SPBYTE           ; next byte = address 1
+       MOV  R3,R14
+       LI   R2,1
+       BL   @SPADR
+       BL   @SPBYTE
+       MOV  R14,R4
+       B    *R9
+
+*----------------------------------------------------------
+* ROM ADDRESS RELOADS
+* Loading the address again returns to the new place.
+* If it fails: Address load ignored.
+*----------------------------------------------------------
+K_3    MOV  R11,R9
+       BL   @NEEDSP
+       LI   R2,8
+       BL   @SPADR
+       BL   @SPBYTE
+       CLR  R2
+       BL   @SPADR
+       BL   @SPBYTE
+       LI   R4,>AA00
+       B    *R9
+
+*----------------------------------------------------------
+* IDLE STATUS AFTER RESET
+* After reset the status shows buffer low and empty, not talking.
+* If it fails: Status bits wrong.
+*----------------------------------------------------------
+K_4    MOV  R11,R9
+       BL   @NEEDSP
+       BL   @SPRST
+       BL   @SPRD
+       ANDI R3,>E000
+       LI   R4,>6000          ; buffer low and empty
+       B    *R9
+* 16 bytes of silent frames
+SPFEED MOV  R11,R14
+       BL   @SPRST
+       LI   R0,>6000
+       BL   @SPCMD
+       LI   R4,16
+!      CLR  R0
+       BL   @SPCMD
+       DEC  R4
+       JNE  -!
+       B    *R14
+
+*----------------------------------------------------------
+* SPEAK EXTERNAL TALKS
+* Speak External with 16 silent bytes starts talking with the buffer
+* not low.
+* If it fails: FIFO or talk status not modelled.
+*----------------------------------------------------------
+K_5    MOV  R11,R9
+       BL   @NEEDSP
+       BL   @SPFEED
+       BL   @SPRD
+       MOV  R3,R14
+       BL   @SPWAIT           ; a reset is ignored while it talks
+       MOV  R14,R3
+       ANDI R3,>C000
+       LI   R4,>8000          ; talking, buffer not low
+       B    *R9
+
+*----------------------------------------------------------
+* TALK ENDS, FIFO EMPTY
+* When the data runs out, talking stops with the buffer low and empty.
+* If it fails: Speech never ends, or flags wrong.
+*----------------------------------------------------------
+K_6    MOV  R11,R9
+       BL   @NEEDSP
+       BL   @SPFEED
+       BL   @SPWAIT
+!      ANDI R3,>E000
+       LI   R4,>6000
+       MOV  R3,R14
+       BL   @SPRST
+       MOV  R14,R3
+       B    *R9
+HTS    DATA >8000
+* Wait (a few seconds at most) until talk status clears
+
+*----------------------------------------------------------
+* Wait for talking to stop. A reset sent while it talks is taken as
+* speech data.
+*----------------------------------------------------------
+SPWAIT MOV  R11,R13
+       LI   R4,>FFFF
+K6W    LI   R2,8
+!      DEC  R2
+       JNE  -!
+       BL   @SPRD
+       COC  @HTS,R3
+       JNE  !
+       DEC  R4
+       JNE  K6W
+!      B    *R13
+
+MSG_T10 STRI 'SPEECH SYNTHESIZER             GOT  EXP'
+       EVEN
+TAB10
+       DATA KN0,K_1
+       DATA KN1,K_2
+       DATA KN2,K_3
+       DATA KN3,K_4
+       DATA KN4,K_5
+       DATA KN5,K_6
+       DATA 0
+KN0   TEXT 'SPEECH ROM BYTE 0 IS >AA  '
+KN1   TEXT 'ROM ADDRESS STEPS ON      '
+KN2   TEXT 'ROM ADDRESS RELOADS       '
+KN3   TEXT 'IDLE STATUS AFTER RESET   '
+KN4   TEXT 'SPEAK EXTERNAL TALKS      '
+KN5   TEXT 'TALK ENDS, FIFO EMPTY     '
+       EVEN
+
+***********************************************************
+* BANK 11 - odd workspace pointers, simplest step first.
+* A CPU that does not mask WP bit 15 may crash here, so this
+* runs last, and a failed step skips the rest.
+***********************************************************
+       BANK 11
+
+
+*----------------------------------------------------------
+* Page 11: odd workspace pointers. Last, because it can crash a CPU
+* core.
+*----------------------------------------------------------
+SUITEB MOV  R11,@RUNRET
+       LI   R0,VTAL+12
+       MOV  R0,@CATP
+       CLR  @ODDF
+       BL   @CLS
+       CLR  R0
+       LI   R9,MSG_TB
+       BL   @PRMSG
+       LI   R7,TABB
+       LI   R8,80
+       B    @NEXT
+
+
+*----------------------------------------------------------
+* ODD WP: WRITE A REGISTER
+* With WP=>83A1 a register write lands at >83A0. Simplest odd-WP step.
+* If it fails: WP bit 15 not masked. Later steps are skipped.
+*----------------------------------------------------------
+O_1    CLR  @>83A0
+       LWPI >83A1
+       LI   R0,>1234          ; must land at >83A0
+       LWPI >8300
+       MOV  @>83A0,R3
+       LI   R4,>1234
+       JMP  OCHK
+
+*----------------------------------------------------------
+* ODD WP: READ A REGISTER
+* With an odd WP a register read comes from the even address.
+* If it fails: Reads not masked.
+*----------------------------------------------------------
+O_2    MOV  @ODDF,R0
+       JNE  OSKIP
+       LI   R0,>5678
+       MOV  R0,@>83A2
+       CLR  @TMP
+       LWPI >83A1
+       MOV  R1,@TMP
+       LWPI >8300
+       MOV  @TMP,R3
+       LI   R4,>5678
+       JMP  OCHK
+
+*----------------------------------------------------------
+* ODD WP: BLWP
+* BLWP to an odd workspace.
+* If it fails: Context switch does not mask WP.
+*----------------------------------------------------------
+O_3    MOV  @ODDF,R0
+       JNE  OSKIP
+       MOV  R11,@TMP
+       CLR  @>83A4
+       CLR  @>83BA
+       BLWP @ODDVEC           ; new WP >83A1
+       MOV  @TMP,R11
+       MOV  @>83BA,R3         ; its R13 = our WP
+       LI   R4,>8300
+       C    @>83A4,@K1234     ; and its R2 landed evenly
+       JEQ  OCHK
+       CLR  R3
+       JMP  OCHK
+
+*----------------------------------------------------------
+* ODD WP: RTWP
+* RTWP loading an odd WP.
+* If it fails: RTWP does not mask WP.
+*----------------------------------------------------------
+O_4    MOV  @ODDF,R0
+       JNE  OSKIP
+       MOV  R11,@TMP
+       LI   R5,>CAFE
+       BLWP @EVNVEC           ; returns through an odd WP
+       MOV  @TMP,R11
+       MOV  R5,R3
+       LI   R4,>CAFE
+OCHK   C    R3,R4
+       JEQ  !
+       SETO @ODDF
+!      RT
+OSKIP  B    @SKIP
+K1234  DATA >1234
+ODDVEC DATA >83A1,ODDSUB
+ODDSUB LI   R2,>1234
+       RTWP
+EVNVEC DATA >83A0,EVNSUB
+EVNSUB ORI  R13,1
+       RTWP
+
+MSG_TB STRI 'DANGER: ODD WORKSPACE          GOT  EXP'
+       EVEN
+TABB
+       DATA ON0,O_1
+       DATA ON1,O_2
+       DATA ON2,O_3
+       DATA ON3,O_4
+       DATA 0
+ON0    TEXT 'ODD WP: WRITE A REGISTER  '
+ON1    TEXT 'ODD WP: READ A REGISTER   '
+ON2    TEXT 'ODD WP: BLWP              '
+ON3    TEXT 'ODD WP: RTWP              '
+       EVEN
