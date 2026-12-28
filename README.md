@@ -52,9 +52,8 @@ Memory expansion, SAMS and the speech synthesizer are optional. Their tests show
 
 Real hardware is the authority, then TI's data manuals, then community hardware research. Agreement between emulators is only a hint.
 
-* An earlier build containing pages 1-6 passed every test on a real console with real SAMS. That build froze before the summary. Tests added or changed since (including the new `IDLE` synchronisation) still need hardware confirmation.
+* A beta build containing 204 tests passed every test on a real console with real SAMS except one VDP TEXT/SPRITE test under investigation.
 * The expected values on the timing page have had a first round of updates from real NTSC hardware.
-* Pages 7-10 and 12, and the current build as a whole, still need full hardware confirmation.
 * `NO HIT: BOTH OFF LEFT` follows hardware and emulator results. It disagrees with a plain reading of the data manual.
 * The GROM last-2K, fifth-sprite counter, read-ahead buffer and speech expectations rest on community research more than on TI documents.
 * The interpreter used during development shares the author's assumptions and models no interrupts, sprites or speech. It checks the test code, not the hardware.
