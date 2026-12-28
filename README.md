@@ -36,7 +36,7 @@ Memory expansion, SAMS and the speech synthesizer are optional. Their tests show
 * **Page 1** shows each opcode as `OK`, `NO!` (direct form failed) or `XN` (only the `X` form failed). Detail lines (first 8 failures) show: name, operand 1, operand 2, result, expected, flags, expected flags. In each flags word the high byte comes from the run that started with only EQ set, and the low byte from the run that started with L>, A>, C, OV and OP set.
 * **Pages 2-4 and 6-11** show `PASS`, `SKIP`, or `FAIL` followed by *got* and *expected*.
 * **Page 5** shows `OK`, `NO!` or `--` (skipped). After `NO!` come the number of failed cases and the first failing opcode word. For `B`, `BL`, `BLWP` and `XOP` the second number is a mask of bad modes (`B`/`BL`/`BLWP`: 1 `*R`, 2 `*R+`, 4 `@A`, 8 `@A(R)`; `XOP`: 1 `R`, 2 `*R`, 4 `*R+`, 8 `@A`, >10 `@A(R)`). `FFFF` means `XOP` hung.
-* **Score** is passes divided by passes plus fails, rounded down. Skips are not counted. It measures this cartridge only, not total compatibility.
+* **Score** is out of 9900. See Score below.
 * A `?` beside a summary row means its counts do not add up: something corrupted the counters, so no score is given.
 
 ## If it hangs, crashes or goes blank
@@ -55,6 +55,28 @@ Real hardware is the authority, then TI's data manuals, then community hardware 
 * `NO HIT: BOTH OFF LEFT` follows hardware and emulator results. It disagrees with a plain reading of the data manual.
 * The GROM last-2K, fifth-sprite counter, read-ahead buffer and speech expectations rest on community research more than on TI documents.
 * The interpreter used during development shares the author's assumptions and models no interrupts, sprites or speech. It checks the test code, not the hardware.
+
+## F18A and PICO9918
+
+The GROM/VDP page and the sprite page check for an F18A or PICO9918. If one answers, the fifth-sprite tests (flag and number, and the three number-counter tests) and `NO HIT: HIDDEN 5TH` show `PASS [F18A]` or `FAIL [F18A]`. They are scored like any other test. A board set to draw 32 sprites per line is expected to fail some of them; set to the standard four, they should pass. The tagged lines have no room for got and expected values.
+
+## Score
+
+The summary shows a score out of **9900**: 9900 minus a penalty for each failure, never below 0. Skipped tests cost nothing. Penalties reflect a judgement about how much software a fault is likely to break, not a measurement.
+
+| Failure | Points |
+|---|---|
+| Page 1: a common opcode (`A`, `AB`, `AI`, `ANDI`, `C`, `CB`, `CI`, `CLR`, `DEC`, `INC`, `INCT`, `DECT`, `LI`, `MOV`, `MOVB`, `ORI`, `S`, `SB`, `SLA`, `SRA`, `SRL`) | 200 |
+| Page 1: any other opcode | 100 |
+| Page 5: an instruction with any bad addressing case (details: `NO!`, failed count, first opcode or mode mask) | 100 |
+| `ALL JUMPS VS ALL STATUS`, `BL SAVES RETURN IN R11`, `BLWP SAVES WP PC ST`, `RTWP LOADS STATUS`, `LIMI 2 TAKES INTERRUPT`, `GROM 0 STARTS WITH >AA` | 1000 |
+| `MOV *R0+,*R0+ SRC ORDER`, `A R0,*R1+ DEST ORDER`, `WORD AT ODD ADDRESS`, `AUTOINC BYTE 1 WORD 2`, `MOVB KEEPS OTHER BYTE`, `LIMI 0 BLOCKS INTERRUPT`, `LIMI SETS STATUS MASK`, `VDP INT FLAG AND CRU BIT`, `SCRATCH READ VIA >8000`, `SCRATCH WRITE VIA >8100`, `SCRATCH MIRROR >8200`, `GROM WRAPS WITHIN 8K`, `GROM ADDR READS AS NEXT`, `ALL 16K VRAM, NO ALIASING`, `VRAM ADDRESS WRAPS 16K`, `VRAM READ AUTOINCREMENT`, `STATUS READ RESETS LATCH`, `DATA READ RESETS LATCH`, `HIT: SPRITES OVERLAP`, `NO HIT: ONLY TOUCHING`, `NO HIT: BLANK PATTERN`, `SBO SBZ TB ON 9901 PINS`, `STCR 1 TO 8 ON KEY ROWS`, `LDCR SENDS LSB FIRST`, `STCR PADS WITH ZEROS`, `REGISTERS ARE MEMORY` | 250 |
+| `DIV OVERFLOW, NO CHANGE`, `SHIFT COUNT FROM R0`, `SHIFT R0=16 MEANS 16`, `SLA SETS OVERFLOW`, `SCRATCHPAD MIRRORS`, `BYTE WRITE TO 32K RAM`, `XOP 2 CONTEXT SWITCH`, `VDP PORT MIRRORS`, `CONSOLE ROM IGNORES WRITE`, `BL *R11 USES OLD R11`, `SAMS PAGES HOLD DATA`, `SAMS ONE PAGE, 2 WINDOWS`, `SAMS PASS MODE IS PAGE 2`, `SAMS REG READS BOTH BYTES`, `ALL RAM, ALL 4 MIRRORS`, `GROM READ VIA BASE 1`, `GROM ADDRESS VIA BASE 1`, `CONSOLE GROM ON 16 BASES`, `9901 MASK BLOCKS VDP INT`, `SPRITE HIT RELATCHES`, `FIFTH SPRITE FLAG AND NUM`, `WRITE FILLS READ BUFFER`, `INT OFF: FLAG, NO LINE`, `INT ON WITH FLAG SET`, `HIT: TRANSPARENT SPRITES`, `HIT: EARLY CLOCK IS -32`, `HIT: Y >FF IS TOP LINE`, `NO HIT: AFTER >D0`, `NO HIT: HIDDEN 5TH`, `HIT: MAGNIFIED REACHES`, `HIT: 16X16 REACHES`, `NO HIT: SCREEN BLANKED`, `SPRITE TABLE REG MASKS`, `SPEECH ROM BYTE 0 IS >AA`, `ROM ADDRESS STEPS ON`, `ROM ADDRESS RELOADS`, `IDLE STATUS AFTER RESET`, `SPEAK EXTERNAL TALKS`, `TALK ENDS, FIFO EMPTY`, `CRU DISPLACEMENT SIGNED`, `SBO SBZ KEEP STATUS`, `LDCR STCR 1 TO 6 BITS`, `LDCR ALL 5 MODES`, `STCR ALL 5 MODES`, `LDCR *R+ STEPS 1 OR 2`, `STCR *R+ STEPS 1 OR 2`, `LDCR BYTE AT ODD ADDRESS`, `LDCR BYTE STATUS, PARITY`, `LDCR WORD STATUS`, `STCR STATUS, PARITY`, `9901 TIMER COUNTS DOWN`, `STWP STORES WP`, `MOV *R1+,R1`, `MOV R1,*R1+`, `A *R1+,R1`, `DIV BY ZERO OVERFLOWS`, `OVERLAPPING WORKSPACES`, `RTWP RESTORES INT MASK`, `SWPB ODD ADDRESS` | 50 |
+| `MPY R15 SPILLS PAST WS`, `X OF A JUMP`, `RSET CLEARS INT MASK`, `IDLE WAITS FOR INTERRUPT`, `SAMS REGS HIDE WHEN OFF`, `GROM ADDR VIA BASE 15`, `GROM LAST 2K OR-MIRRORS`, `5S NUMBER STOPS AT >D0 5`, `5S NUMBER STOPS AT >D0 20`, `5S NUMBER COUNTS TO 31`, `REGISTER NUMBER IS 3 BITS`, `NO HIT: BOTH OFF LEFT`, `NO HIT: TEXT MODE`, `R12 UNUSED BITS IGNORED`, `9901 REPEATS EVERY 32`, `CKON CKOF LREX HARMLESS`, `RUN JUST-WRITTEN CODE`, `INDEX ADDRESS WRAPS 64K`, `MPY >FFFF BY >FFFF`, `DIV LARGEST QUOTIENT`, `DIV R15 SPILLS PAST WS`, `X OF AN X`, `B *R11+ STEPS R11`, `ODD WP: WRITE A REGISTER`, `ODD WP: READ A REGISTER`, `ODD WP: BLWP`, `ODD WP: RTWP` | 10 |
+
+## 9901 timing page
+
+Raw measurements, not scored. One tick is 64 CPU clocks. Each row times 2000 passes of a `DEC`/`JNE` loop around one instruction, twice; `ONE VIDEO FRAME` is interrupt to interrupt. Please report the whole screen, with the console type (50 or 60 Hz) and any expansion hardware.
 
 ## Test reference
 

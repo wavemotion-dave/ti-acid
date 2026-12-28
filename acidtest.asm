@@ -67,11 +67,17 @@ VDPRD  EQU  >8800
 BADF   EQU  >835A             ; summary: counters do not add up
 ODDF   EQU  >835A             ; odd-WP page: an earlier step failed
 BANKB  EQU  >6016
+VLOSS  EQU  VTAL+48           ; points lost, in VRAM
+WEIGHT EQU  >839C             ; penalty of the running test
+LOSSV  EQU  >839E             ; summary copy of VLOSS
+BANKC  EQU  >6018
 BANK0  EQU  >6000             ; bank select addresses (write)
 BANK1  EQU  >6002
 BANK2  EQU  >6004
 BANK3  EQU  >6006
 FARRET EQU  >8396             ; far call return address (scratchpad)
+F18FLG EQU  >8398             ; set if an F18A answered
+F18RET EQU  >839A             ; page return while the limit is forced
 
 ***********************************************************
 * SHARED SECTION - identical in every bank.
@@ -157,6 +163,7 @@ RUNRET EQU  >835E
 NEXT   MOV  *R7+,R9           ; name
        JEQ  ENDRUN
        MOV  *R7+,R10          ; routine
+       MOV  *R7+,@WEIGHT      ; points lost if it fails
        MOV  R8,R0
        BL   @SETPOS
        LI   R2,26
@@ -166,12 +173,17 @@ NEXT   MOV  *R7+,R9           ; name
        CLR  R3
        CLR  R4
        BL   *R10
-       MOV  @CATP,R1
        LI   R9,MSG_PS
        C    R3,R4
-       JEQ  COUNT
+       JEQ  CNT0
        LI   R9,MSG_FL
-       INCT R1                ; count as a fail instead
+       MOV  @WEIGHT,R2
+       LI   R1,VLOSS
+       BL   @ADDV
+       MOV  @CATP,R1
+       INCT R1                ; count as a fail
+       JMP  COUNT
+CNT0   MOV  @CATP,R1
 COUNT  BL   @BUMP
 SHOW   MOV  R8,R0
        AI   R0,26
@@ -211,14 +223,15 @@ SETPOS ORI  R0,VDPWM
        MOVB R0,@VDPWA
        RT
 
-* Add 1 to the counter word at VRAM address R1. Trashes R0,R1
-BUMP   MOVB @>8303,@VDPWA     ; R1 low byte
+* BUMP adds 1 (ADDV adds R2) to the VRAM word at R1. Trashes R0-R2
+BUMP   LI   R2,1              ; add 1 ...
+ADDV   MOVB @>8303,@VDPWA     ; ... or add R2
        MOVB R1,@VDPWA
        NOP
        MOVB @VDPRD,R0
        NOP
        MOVB @VDPRD,@>8301     ; R0 low byte
-       INC  R0                 ; the counter
+       A    R2,R0
        ORI  R1,VDPWM
        MOVB @>8303,@VDPWA
        MOVB R1,@VDPWA
@@ -598,6 +611,9 @@ DONE2  BL @PROMPT
        BL @FARCAL
        DATA BANKA,X#SUITE10
        BL @PROMPT
+       BL @FARCAL         ; 9901 timing, not scored
+       DATA BANKC,X#TIMING
+       BL @PROMPT
        BL @FARCAL         ; odd WP, last because it can crash
        DATA BANKB,X#SUITEB
        BL @PROMPT
@@ -825,9 +841,14 @@ ANYKEY MOV  R11,R0
        JNE  !
        DEC  R5
        JNE  -!
-!      BL   @KEYS
+!      BL   @KEYS             ; wait for the press ...
        JNE  -!
-       B    *R0
+       CLR  R5                ; ... then for the release
+!      BL   @KEYS
+       JNE  !
+       DEC  R5
+       JNE  -!
+!      B    *R0
 
 *----------------------------------------------------------
 * Scan keyboard columns 0-5. Returns EQ set if any key is down.
@@ -906,10 +927,15 @@ VFONT  LI   R3,7
 *----------------------------------------------------------
 TALLY1 MOV  R11,R10          ; PUTW calls below use R11
        CLR  R5                ; opcodes passed
+       CLR  R8                ; points lost / 10
        CLR  R7
 TCNT   MOVB @RESB(R7),R0
-       JNE  !
+       JNE  TBAD
        INC  R5
+       JMP  !
+TBAD   MOVB @OPW(R7),R2
+       SRL  R2,8
+       A    R2,R8
 !      INC  R7
        CI   R7,40
        JNE  TCNT
@@ -928,7 +954,15 @@ TCNT   MOVB @RESB(R7),R0
        BL   @PUTW
        DEC  R7
        JNE  -!
+       LI   R0,10
+       MPY  R8,R0             ; R1 = points lost so far
+       MOV  R1,R0
+       BL   @PUTW             ; lands at VLOSS
        B    *R10
+* penalty / 10 for each opcode, FUNCS order
+OPW    BYTE 20,20,10,20,20,20,20,20,10,20,10,20,20,10,20,20,10,20,20,20
+       BYTE 10,10,20,20,20,10,20,10,10,10,20,10,10,10,20,10,10,10,10,10
+       EVEN
 PUTW   MOVB R0,@VDPWD
        SWPB R0
        MOVB R0,@VDPWD
@@ -1433,27 +1467,27 @@ T_TAKE MOV  R11,R9
 
 MSG_T2 STRI 'CPU TESTS PART 2               GOT  EXP'
 TABLE
-       DATA N0,T_TS
-       DATA N1,T_TD
-       DATA N2,T_BL
-       DATA N3,T_BLWP
-       DATA N4,T_RTWP
-       DATA N5,T_JMP
-       DATA N6,T_DIV
-       DATA N7,T_MPY
-       DATA N8,T_SHR0
-       DATA N9,T_SH16
-       DATA N10,T_SLAOV
-       DATA N11,T_ODD
-       DATA N12,T_INC
-       DATA N13,T_MOVB
-       DATA N14,T_MIRR
-       DATA N15,T_32K
-       DATA N16,T_LIMI
-       DATA N17,T_XOP
-       DATA N18,T_VINT
-       DATA N19,T_MASK
-       DATA N20,T_TAKE
+       DATA N0,T_TS,250
+       DATA N1,T_TD,250
+       DATA N2,T_BL,1000
+       DATA N3,T_BLWP,1000
+       DATA N4,T_RTWP,1000
+       DATA N5,T_JMP,1000
+       DATA N6,T_DIV,50
+       DATA N7,T_MPY,10
+       DATA N8,T_SHR0,50
+       DATA N9,T_SH16,50
+       DATA N10,T_SLAOV,50
+       DATA N11,T_ODD,250
+       DATA N12,T_INC,250
+       DATA N13,T_MOVB,250
+       DATA N14,T_MIRR,50
+       DATA N15,T_32K,50
+       DATA N16,T_LIMI,250
+       DATA N17,T_XOP,50
+       DATA N18,T_VINT,250
+       DATA N19,T_MASK,250
+       DATA N20,T_TAKE,1000
        DATA 0
 N0     TEXT 'MOV *R0+,*R0+ SRC ORDER   '
 N1     TEXT 'A R0,*R1+ DEST ORDER      '
@@ -1837,21 +1871,21 @@ MNEXT  MOV  R2,*R6            ; restore
 MSG_T3 STRI 'MEMORY AND CPU QUIRKS          GOT  EXP'
        EVEN
 QTAB
-       DATA M0,Q_M0
-       DATA M1,Q_M1
-       DATA M2,Q_M2
-       DATA M3,Q_VDPM
-       DATA M4,Q_ROM
-       DATA M5,Q_BLR11
-       DATA M6,Q_XJMP
-       DATA M7,Q_RSET
-       DATA M8,Q_IDLE
-       DATA M9,Q_SAMS
-       DATA M10,Q_ALIAS
-       DATA M11,Q_PASS
-       DATA M12,Q_HIDE
-       DATA M13,Q_REGRD
-       DATA M14,Q_MALL
+       DATA M0,Q_M0,250
+       DATA M1,Q_M1,250
+       DATA M2,Q_M2,250
+       DATA M3,Q_VDPM,50
+       DATA M4,Q_ROM,50
+       DATA M5,Q_BLR11,50
+       DATA M6,Q_XJMP,10
+       DATA M7,Q_RSET,10
+       DATA M8,Q_IDLE,10
+       DATA M9,Q_SAMS,50
+       DATA M10,Q_ALIAS,50
+       DATA M11,Q_PASS,50
+       DATA M12,Q_HIDE,10
+       DATA M13,Q_REGRD,50
+       DATA M14,Q_MALL,50
        DATA 0
 M0     TEXT 'SCRATCH READ VIA >8000    '
 M1     TEXT 'SCRATCH WRITE VIA >8100   '
@@ -1883,6 +1917,7 @@ M14    TEXT 'ALL RAM, ALL 4 MIRRORS    '
 * Page 4: GROM, VDP status and interrupts.
 *----------------------------------------------------------
 SUITE3 MOV  R11,@RUNRET
+       BL   @F18C3
        LI   R0,VTAL+18
        MOV  R0,@CATP
        CLR  @>83C4
@@ -2290,25 +2325,44 @@ VSTAT  BL   @SPRON
        SRL  R3,8
        ANDI R3,>005F          ; 5S flag and number
        BL   @SPROFF
-       B    *R9
+       MOV  @F18FLG,R0
+       JEQ  !
+       B    @F18TG3
+!      B    *R9
+
+F18TG3 MOV  @CATP,R1          ; scored as usual, tagged [F18A]
+       LI   R9,MSG_P3
+       C    R3,R4
+       JEQ  !
+       LI   R9,MSG_X3
+       MOV  @WEIGHT,R2
+       LI   R1,VLOSS
+       BL   @ADDV
+       MOV  @CATP,R1
+       INCT R1                ; count as a fail
+!      BL   @BUMP
+       MOV  R8,R0
+       AI   R0,26
+       BL   @PRMSG
+       B    @ADV             ; no room for got/expected
 
 MSG_T4 STRI 'GROM, VDP AND INTERRUPTS       GOT  EXP'
        EVEN
 GTAB
-       DATA G0,G_HDR
-       DATA G1,G_RD1
-       DATA G2,G_WR1
-       DATA G3,G_ALL
-       DATA G4,G_ADR
-       DATA G5,G_ADR15
-       DATA G6,G_WRAP
-       DATA G7,G_9901
-       DATA G8,G_OR
-       DATA G9,V_HIT
-       DATA G10,V_5TH
-       DATA G11,V_C5
-       DATA G12,V_C20
-       DATA G13,V_C31
+       DATA G0,G_HDR,1000
+       DATA G1,G_RD1,50
+       DATA G2,G_WR1,50
+       DATA G3,G_ALL,50
+       DATA G4,G_ADR,250
+       DATA G5,G_ADR15,10
+       DATA G6,G_WRAP,250
+       DATA G7,G_9901,50
+       DATA G8,G_OR,10
+       DATA G9,V_HIT,50
+       DATA G10,V_5TH,50
+       DATA G11,V_C5,10
+       DATA G12,V_C20,10
+       DATA G13,V_C31,10
        DATA 0
 G0     TEXT 'GROM 0 STARTS WITH >AA    '
 G1     TEXT 'GROM READ VIA BASE 1      '
@@ -2330,6 +2384,47 @@ G13    TEXT '5S NUMBER COUNTS TO 31    '
 * BANK 4 - summary. Score = passed / (passed + failed),
 * to one decimal, rounded down. Skips are not scored.
 ***********************************************************
+
+*----------------------------------------------------------
+* Set F18FLG if an F18A or PICO9918 answers. It only changes how
+* sprite-limit results are labelled. Unlock with >1C to VR57
+* twice; status register 1 then has 111 in its top bits. A stock
+* 9918A sees these as registers 1, 7 and 2, so all are restored.
+*----------------------------------------------------------
+F18C3  MOV  R11,R10
+       CLR  @F18FLG
+       LI   R0,>B91C
+       BL   @VREG
+       BL   @VREG
+       LI   R0,>8F01          ; read status register 1
+       BL   @VREG
+       MOVB @VDPSTA,R0        ; first read clears stock flags
+       MOVB @VDPSTA,R0
+       ANDI R0,>E000
+       CI   R0,>E000
+       JNE  F18RS3
+       SETO @F18FLG
+F18RS3 LI   R0,>8F00
+       BL   @VREG
+       LI   R0,>B280          ; F18A reset, which also locks it
+       BL   @VREG
+       LI   R0,>8000
+       BL   @VREG
+       LI   R0,>81F0
+       BL   @VREG
+       LI   R0,>8200
+       BL   @VREG
+       LI   R0,>8401
+       BL   @VREG
+       LI   R0,>87F4
+       BL   @VREG
+       B    *R10
+
+MSG_P3 STRI 'PASS [F18A]'
+       EVEN
+MSG_X3 STRI 'FAIL [F18A]'
+       EVEN
+
        BANK 4
 
 
@@ -2347,6 +2442,8 @@ SUMM   MOV  R11,R14
 !      MOVB @VDPRD,*R1+
        DEC  R2
        JNE  -!
+       MOVB @VDPRD,@LOSSV
+       MOVB @VDPRD,@LOSSV+1
        CLR  @BADF
        BL   @CLS
        LI   R0,1*40+10
@@ -2405,25 +2502,16 @@ SLINE  MOV  R15,R0
        LI   R0,18*40+4
        BL   @PRMSG
        B    @FOOT
-!      MOV  R5,R7             ; passed
-       A    R5,R6             ; R6 = tests scored
-       LI   R0,1000
-       MPY  R7,R0             ; R0:R1 = passed * 1000
-       DIV  R6,R0             ; R0 = score in tenths
-       MOV  R0,R2
-       CLR  R1
-       LI   R4,10
-       DIV  R4,R1             ; R1 = whole, R2 = tenth
-       MOV  R2,R7
-       MOV  R1,R0
-       BL   @PRNUM
-       LI   R0,>2E00          ; '.'
-       MOVB R0,@VDPWD
-       SLA  R7,8
-       AI   R7,>3000
-       MOVB R7,@VDPWD
-       LI   R0,>2500          ; '%'
-       MOVB R0,@VDPWD
+!      LI   R0,9900           ; score = 9900 - points lost
+       C    @LOSSV,R0
+       JH   !
+       S    @LOSSV,R0
+       JMP  SHSC
+!      CLR  R0
+SHSC   BL   @PRNUM
+       LI   R0,17*40+24
+       LI   R9,MSG_OF
+       BL   @PRMSG
        LI   R0,20*40+4
        LI   R9,MSG_NS
        BL   @PRMSG
@@ -2501,7 +2589,9 @@ MSG_S2 STRI 'CATEGORY               PASS FAIL SKIP'
        EVEN
 MSG_TOT STRI 'TOTAL'
        EVEN
-MSG_SC STRI 'TI99/4A COMPLIANCE SCORE: '
+MSG_SC STRI 'TI99/4A SCORE: '
+       EVEN
+MSG_OF STRI ' OF 9900'
        EVEN
 MSG_NS STRI 'SKIPPED TESTS ARE NOT SCORED'
        EVEN
@@ -2584,6 +2674,9 @@ SHOWG
        MOV  R6,R6
        JEQ  GPUT
        LI   R9,MSG_GNO
+       LI   R2,100            ; penalty per broken instruction
+       LI   R1,VLOSS
+       BL   @ADDV
        LI   R1,VTAL+26
 GPUT   BL   @BUMP
        MOV  R8,R0
@@ -2606,19 +2699,7 @@ GNEXT  AI   R8,20
        CI   R7,GEND
        JEQ  !
        B    @GRP
-!      LI   R0,>1A04          ; VRAM >041A: matrix fail count
-       MOVB R0,@VDPWA
-       SWPB R0
-       MOVB R0,@VDPWA
-       NOP
-       MOVB @VDPRD,R0
-       NOP
-       MOVB @VDPRD,@>8301
-       MOV  R0,R0
-       JEQ  MXDONE
-       LI   R0,21*40
-       LI   R9,MSG_LG5
-       BL   @PRMSG
+!
 MXDONE MOV  @RUNRET,R11
        RT
 
@@ -2834,7 +2915,6 @@ MSG_T5 STRI 'ADDRESSING MODES'
 MSG_GOK TEXT " OK "
 MSG_GNO TEXT " NO!"
 MSG_GSK TEXT " -- "
-MSG_LG5 STRI "ON FAIL: COUNT, THEN OPCODE OR MODES"
        EVEN
        COPY "matrix.asm"
 
@@ -3355,26 +3435,26 @@ C_STWP LWPI >83A0
 MSG_T6 STRI 'CRU AND CONTROL OPCODES        GOT  EXP'
        EVEN
 CTAB
-       DATA Z0,C_BIT
-       DATA Z1,C_ST
-       DATA Z2,C_DISP
-       DATA Z3,C_R12
-       DATA Z4,C_MIR
-       DATA Z5,C_LSB
-       DATA Z6,C_PAD
-       DATA Z7,C_CNT
-       DATA Z8,C_ROWS
-       DATA Z9,C_LINC
-       DATA Z10,C_SINC
-       DATA Z11,C_LMOD
-       DATA Z12,C_SMOD
-       DATA Z13,C_ODD
-       DATA Z14,C_LST
-       DATA Z15,C_LSTW
-       DATA Z16,C_SST
-       DATA Z17,C_TIM
-       DATA Z18,C_EXT
-       DATA Z19,C_STWP
+       DATA Z0,C_BIT,250
+       DATA Z1,C_ST,50
+       DATA Z2,C_DISP,50
+       DATA Z3,C_R12,10
+       DATA Z4,C_MIR,10
+       DATA Z5,C_LSB,250
+       DATA Z6,C_PAD,250
+       DATA Z7,C_CNT,50
+       DATA Z8,C_ROWS,250
+       DATA Z9,C_LINC,50
+       DATA Z10,C_SINC,50
+       DATA Z11,C_LMOD,50
+       DATA Z12,C_SMOD,50
+       DATA Z13,C_ODD,50
+       DATA Z14,C_LST,50
+       DATA Z15,C_LSTW,50
+       DATA Z16,C_SST,50
+       DATA Z17,C_TIM,50
+       DATA Z18,C_EXT,10
+       DATA Z19,C_STWP,50
        DATA 0
 Z0     TEXT 'SBO SBZ TB ON 9901 PINS   '
 Z1     TEXT 'SBO SBZ KEEP STATUS       '
@@ -3632,21 +3712,21 @@ E15B   MOV  R11,R3
 MSG_T7 STRI 'CPU EDGE CASES                 GOT  EXP'
        EVEN
 TAB7
-       DATA EN0,E_1
-       DATA EN1,E_2
-       DATA EN2,E_3
-       DATA EN3,E_4
-       DATA EN4,E_5
-       DATA EN5,E_6
-       DATA EN6,E_7
-       DATA EN7,E_8
-       DATA EN8,E_9
-       DATA EN9,E_10
-       DATA EN10,E_11
-       DATA EN11,E_12
-       DATA EN12,E_13
-       DATA EN13,E_14
-       DATA EN14,E_15
+       DATA EN0,E_1,50
+       DATA EN1,E_2,50
+       DATA EN2,E_3,50
+       DATA EN3,E_4,10
+       DATA EN4,E_5,250
+       DATA EN5,E_6,10
+       DATA EN6,E_7,10
+       DATA EN7,E_8,50
+       DATA EN8,E_9,10
+       DATA EN9,E_10,10
+       DATA EN10,E_11,10
+       DATA EN11,E_12,50
+       DATA EN12,E_13,50
+       DATA EN13,E_14,50
+       DATA EN14,E_15,10
        DATA 0
 EN0   TEXT 'MOV *R1+,R1               '
 EN1   TEXT 'MOV R1,*R1+               '
@@ -3952,15 +4032,15 @@ WFLAG  MOV  R11,R10
 MSG_T8 STRI 'TMS9918 MEMORY AND REGISTERS   GOT  EXP'
        EVEN
 TAB8
-       DATA WN0,W_1
-       DATA WN1,W_2
-       DATA WN2,W_3
-       DATA WN3,W_4
-       DATA WN4,W_5
-       DATA WN5,W_6
-       DATA WN6,W_7
-       DATA WN7,W_8
-       DATA WN8,W_9
+       DATA WN0,W_1,250
+       DATA WN1,W_2,250
+       DATA WN2,W_3,250
+       DATA WN3,W_4,50
+       DATA WN4,W_5,250
+       DATA WN5,W_6,250
+       DATA WN6,W_7,10
+       DATA WN7,W_8,50
+       DATA WN8,W_9,50
        DATA 0
 WN0   TEXT 'ALL 16K VRAM, NO ALIASING '
 WN1   TEXT 'VRAM ADDRESS WRAPS 16K    '
@@ -3981,6 +4061,7 @@ WN8   TEXT 'INT ON WITH FLAG SET      '
 * Page 9: sprite collisions.
 *----------------------------------------------------------
 SUITE9 MOV R11,@RUNRET
+       BL   @F18C9
        LI   R0,VTAL+36
        MOV  R0,@CATP
        CLR  @>83C4
@@ -4154,7 +4235,28 @@ SPR    MOV  R11,R9
 !      MOV  @6(R6),R4
        LI   R0,>81F0
        BL   @VREG
-       B    *R9
+       CI   R6,PD8            ; the hidden fifth sprite test
+       JNE  !
+       MOV  @F18FLG,R0
+       JEQ  !
+       B    @F18TG9
+!      B    *R9
+
+F18TG9 MOV  @CATP,R1          ; scored as usual, tagged [F18A]
+       LI   R9,MSG_P9
+       C    R3,R4
+       JEQ  !
+       LI   R9,MSG_X9
+       MOV  @WEIGHT,R2
+       LI   R1,VLOSS
+       BL   @ADDV
+       MOV  @CATP,R1
+       INCT R1                ; count as a fail
+!      BL   @BUMP
+       MOV  R8,R0
+       AI   R0,26
+       BL   @PRMSG
+       B    @ADV             ; no room for got/expected
 PD0   DATA >81E0,>8520,>8603,1,9
        BYTE >32,>3C,>00,>0F,>34,>3E,>00,>0F,>D0
        EVEN
@@ -4201,20 +4303,20 @@ PD13  DATA >81E0,>85A0,>86FB,1,9
 MSG_T9 STRI 'TMS9918 SPRITES                GOT  EXP'
        EVEN
 TAB9
-       DATA SSN0,P_0
-       DATA SSN1,P_1
-       DATA SSN2,P_2
-       DATA SSN3,P_3
-       DATA SSN4,P_4
-       DATA SSN5,P_5
-       DATA SSN6,P_6
-       DATA SSN7,P_7
-       DATA SSN8,P_8
-       DATA SSN9,P_9
-       DATA SSN10,P_10
-       DATA SSN11,P_11
-       DATA SSN12,P_12
-       DATA SSN13,P_13
+       DATA SSN0,P_0,250
+       DATA SSN1,P_1,250
+       DATA SSN2,P_2,250
+       DATA SSN3,P_3,50
+       DATA SSN4,P_4,10
+       DATA SSN5,P_5,50
+       DATA SSN6,P_6,50
+       DATA SSN7,P_7,50
+       DATA SSN8,P_8,50
+       DATA SSN9,P_9,50
+       DATA SSN10,P_10,50
+       DATA SSN11,P_11,50
+       DATA SSN12,P_12,10
+       DATA SSN13,P_13,50
        DATA 0
 SSN0   TEXT 'HIT: SPRITES OVERLAP      '
 SSN1   TEXT 'NO HIT: ONLY TOUCHING     '
@@ -4233,6 +4335,47 @@ SSN13  TEXT 'SPRITE TABLE REG MASKS    '
        EVEN
 
 ***********************************************************
+
+*----------------------------------------------------------
+* Set F18FLG if an F18A or PICO9918 answers. It only changes how
+* sprite-limit results are labelled. Unlock with >1C to VR57
+* twice; status register 1 then has 111 in its top bits. A stock
+* 9918A sees these as registers 1, 7 and 2, so all are restored.
+*----------------------------------------------------------
+F18C9  MOV  R11,R10
+       CLR  @F18FLG
+       LI   R0,>B91C
+       BL   @VREG
+       BL   @VREG
+       LI   R0,>8F01          ; read status register 1
+       BL   @VREG
+       MOVB @VDPSTA,R0        ; first read clears stock flags
+       MOVB @VDPSTA,R0
+       ANDI R0,>E000
+       CI   R0,>E000
+       JNE  F18RS9
+       SETO @F18FLG
+F18RS9 LI   R0,>8F00
+       BL   @VREG
+       LI   R0,>B280          ; F18A reset, which also locks it
+       BL   @VREG
+       LI   R0,>8000
+       BL   @VREG
+       LI   R0,>81F0
+       BL   @VREG
+       LI   R0,>8200
+       BL   @VREG
+       LI   R0,>8401
+       BL   @VREG
+       LI   R0,>87F4
+       BL   @VREG
+       B    *R10
+
+MSG_P9 STRI 'PASS [F18A]'
+       EVEN
+MSG_X9 STRI 'FAIL [F18A]'
+       EVEN
+
        BANK 10
 
 
@@ -4453,12 +4596,12 @@ K6W    LI   R2,8
 MSG_T10 STRI 'SPEECH SYNTHESIZER             GOT  EXP'
        EVEN
 TAB10
-       DATA KN0,K_1
-       DATA KN1,K_2
-       DATA KN2,K_3
-       DATA KN3,K_4
-       DATA KN4,K_5
-       DATA KN5,K_6
+       DATA KN0,K_1,50
+       DATA KN1,K_2,50
+       DATA KN2,K_3,50
+       DATA KN3,K_4,50
+       DATA KN4,K_5,50
+       DATA KN5,K_6,50
        DATA 0
 KN0   TEXT 'SPEECH ROM BYTE 0 IS >AA  '
 KN1   TEXT 'ROM ADDRESS STEPS ON      '
@@ -4571,13 +4714,224 @@ EVNSUB ORI  R13,1
 MSG_TB STRI 'DANGER: ODD WORKSPACE          GOT  EXP'
        EVEN
 TABB
-       DATA ON0,O_1
-       DATA ON1,O_2
-       DATA ON2,O_3
-       DATA ON3,O_4
+       DATA ON0,O_1,10
+       DATA ON1,O_2,10
+       DATA ON2,O_3,10
+       DATA ON3,O_4,10
        DATA 0
 ON0    TEXT 'ODD WP: WRITE A REGISTER  '
 ON1    TEXT 'ODD WP: READ A REGISTER   '
 ON2    TEXT 'ODD WP: BLWP              '
 ON3    TEXT 'ODD WP: RTWP              '
+       EVEN
+
+***********************************************************
+* BANK 12 - raw timing from the 9901 clock. No PASS/FAIL:
+* the numbers are evidence to collect from real consoles.
+* One tick = 64 CPU clocks (about 21.3 us). Each row is a
+* 2000-pass loop (DEC R1, JNE) around one instruction, with
+* the workspace in scratchpad. Two runs show the jitter.
+***********************************************************
+       BANK 12
+
+TCODE  EQU  >8360             ; loop under test (up to 6 words)
+TMCOL  EQU  >836E
+PASSES EQU  2000
+
+TIMING MOV  R11,@RUNRET
+       BL   @CLS
+       CLR  R0
+       LI   R9,MSG_TM
+       BL   @PRMSG
+       LI   R0,40
+       LI   R9,MSG_TM2
+       BL   @PRMSG
+       CLR  @TMCOL
+       CLR  R12
+       SBZ  3                 ; no timer interrupt
+       LI   R7,TMTAB
+       LI   R8,3*40
+
+TMROW  MOV  *R7+,R9           ; name
+       JEQ  TMROM
+       MOV  R8,R0
+       BL   @PRMSG
+       LI   R1,TCODE          ; build: body, DEC R1, JNE, RT
+       MOV  *R7+,R4           ; body words
+       MOV  R4,R5
+       JEQ  !
+TMCP   MOV  *R7+,*R1+
+       DEC  R5
+       JNE  TMCP
+!      LI   R0,>0601          ; DEC R1
+       MOV  R0,*R1+
+       MOV  R4,R0             ; JNE back to TCODE
+       NEG  R0
+       AI   R0,-2
+       ANDI R0,>00FF
+       ORI  R0,>1600
+       MOV  R0,*R1+
+       LI   R0,>045B          ; RT
+       MOV  R0,*R1
+       LI   R6,TCODE
+       BL   @TMTWO
+       AI   R8,40
+       JMP  TMROW
+
+TMROM  MOV  R8,R0             ; the empty loop from cartridge ROM
+       LI   R9,TMN_R
+       BL   @PRMSG
+       LI   R6,ROMLP
+       BL   @TMTWO
+       AI   R8,40
+
+       MOV  R8,R0             ; one video frame, interrupt to interrupt
+       LI   R9,TMN_F
+       BL   @PRMSG
+       MOV  R8,R0
+       AI   R0,22
+       BL   @SETPOS
+       BL   @FRAME
+       BL   @FRAME
+       MOV  @RUNRET,R11
+       RT
+
+ROMLP  DEC  R1
+       JNE  ROMLP
+       RT
+
+* run the loop at R6 twice and print both tick counts
+TMTWO  MOV  R11,R13
+       MOV  R8,R0
+       AI   R0,22
+       BL   @SETPOS
+       BL   @TMONE
+       BL   @TMONE
+       B    *R13
+
+TMONE  MOV  R11,R14
+       MOVB @VDPSTA,R0
+       CLR  R12
+       LI   R0,>2000          ; VDP writes go to free VRAM
+       SWPB R0
+       MOVB R0,@VDPWA
+       SWPB R0
+       ORI  R0,VDPWM
+       MOVB R0,@VDPWA
+       LI   R2,>FFFF          ; keeps DIV from overflowing each pass
+       LI   R3,>0003
+       LI   R4,>1234
+       LI   R1,PASSES
+       BL   @TSTART
+       BL   *R6
+       BL   @TSTOP
+       MOV  R8,R0             ; the loop moved the VDP address
+       AI   R0,22
+       MOV  @TMCOL,R15
+       JEQ  !
+       AI   R0,7
+!      BL   @SETPOS
+       BL   @NUM
+       INV  @TMCOL            ; alternate RUN 1 / RUN 2
+       B    *R14
+
+FRAME  MOV  R11,R14
+       BL   @VWAIT
+       BL   @TSTART
+       BL   @VWAIT
+       BL   @TSTOP
+       MOV  R8,R0
+       AI   R0,22
+       MOV  @TMCOL,R15
+       JEQ  !
+       AI   R0,7
+!      BL   @SETPOS
+       BL   @NUM
+       INV  @TMCOL
+       B    *R14
+
+TSTART CLR  R12               ; clock mode, load >3FFF, run
+       LI   R0,>7FFF
+       LDCR R0,15
+       SBZ  0
+       RT
+TSTOP  CLR  R12               ; R5 = ticks elapsed
+       SBO  0
+       STCR R5,15
+       SBZ  0
+       SRL  R5,1
+       ANDI R5,>3FFF
+       NEG  R5
+       AI   R5,>3FFF
+       RT
+
+* print R5 as 5 digits at the current VDP address
+NUM    LI   R4,10
+       LI   R3,TMP+5
+!      CLR  R0
+       MOV  R5,R1
+       DIV  R4,R0             ; R0 = quotient, R1 = digit
+       SLA  R1,8
+       AI   R1,>3000
+       DEC  R3
+       MOVB R1,*R3
+       MOV  R0,R5
+       JNE  -!
+       LI   R1,>2000
+!      CI   R3,TMP
+       JEQ  !
+       DEC  R3
+       MOVB R1,*R3
+       JMP  -!
+!      LI   R1,5
+!      MOVB *R3+,@VDPWD
+       DEC  R1
+       JNE  -!
+       RT
+
+TMTAB
+       DATA TMN0,0
+       DATA TMN1,1,>C0C2
+       DATA TMN2,1,>A0C2
+       DATA TMN3,1,>0AF3
+       DATA TMN4,1,>38C2
+       DATA TMN5,1,>3CC2
+       DATA TMN6,2,>C0E0,>8370
+       DATA TMN7,2,>C0E0,>6000
+       DATA TMN8,2,>C802,>A000
+       DATA TMN9,2,>D802,>8C00
+       DATA TMN10,2,>D0E0,>8800
+       DATA TMN11,2,>D0E0,>9800
+       DATA 0
+TMN0   STRI 'LOOP ONLY, PAD'
+       EVEN
+TMN1   STRI 'MOV R,R'
+       EVEN
+TMN2   STRI 'A R,R'
+       EVEN
+TMN3   STRI 'SLA R,15'
+       EVEN
+TMN4   STRI 'MPY'
+       EVEN
+TMN5   STRI 'DIV'
+       EVEN
+TMN6   STRI 'MOV @PAD,R'
+       EVEN
+TMN7   STRI 'MOV @ROM,R'
+       EVEN
+TMN8   STRI 'MOV R,@32K'
+       EVEN
+TMN9   STRI 'VDP DATA WRITE'
+       EVEN
+TMN10   STRI 'VDP DATA READ'
+       EVEN
+TMN11   STRI 'GROM DATA READ'
+       EVEN
+TMN_R  STRI 'LOOP ONLY, CART ROM'
+       EVEN
+TMN_F  STRI 'ONE VIDEO FRAME'
+       EVEN
+MSG_TM STRI '9901 TIMING (NOT SCORED)'
+       EVEN
+MSG_TM2 STRI 'TICKS, 2000 LOOPS      RUN 1  RUN 2'
        EVEN
