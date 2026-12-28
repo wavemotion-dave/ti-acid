@@ -2488,6 +2488,16 @@ SLINE  MOV  R15,R0
        CI   R7,8
        JNE  SLINE
 
+* Add timing-test results into the grand totals.
+       LI   R0,14             ; 12 instruction tests + CART + video frame
+       S    @TMCOUNT,R0
+       MOV  R0,@TMFAIL
+       CLR  @TMSKIP
+
+       A    @TMCOUNT,R5
+       A    @TMFAIL,R6
+       A    @TMSKIP,R8
+
        AI   R15,40            ; totals line
        MOV  R15,R0
        LI   R9,MSG_TOT
@@ -2520,10 +2530,6 @@ SHSC   BL   @PRNUM
        LI   R0,14*40
        LI   R9,MSG_TMP
        BL   @PRMSG
-       LI   R0,14              ; 12 instruction tests + CART + video frame
-       S    @TMCOUNT,R0
-       MOV  R0,@TMFAIL
-       CLR  @TMSKIP
        LI   R13,TMCOUNT       ; pass, fail, skip columns
        LI   R15,14*40
        BL   @ROW3
