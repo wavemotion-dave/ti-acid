@@ -2489,7 +2489,7 @@ SLINE  MOV  R15,R0
        JNE  SLINE
 
 * Add timing-test results into the grand totals before printing TOTAL.
-       LI   R0,14              ; 12 instruction tests + CART + video frame
+       LI   R0,16              ; 12 instruction tests + CART + video frame
        S    @TMCOUNT,R0
        MOV  R0,@TMFAIL
        CLR  @TMSKIP
@@ -4820,7 +4820,7 @@ TMROM  MOV  R8,R0             ; empty loop from cartridge ROM
        MOV  R8,R0             ; one video frame, interrupt to interrupt
        LI   R9,TMN_F
        BL   @PRMSG
-       LI   R9,780            ; fixed NTSC reference for now
+       LI   R9,781            ; fixed NTSC reference for now
        LI   R10,2
        CLR  @TMCOL
        MOV  R8,R0             ; preserve the original baseline setup
@@ -5031,6 +5031,8 @@ TMTAB
        DATA TMN9,2,>D802,>8C00,1564,2
        DATA TMN10,2,>D0E0,>8800,1439,2
        DATA TMN11,2,>D0E0,>9800,2097,2
+       DATA TMN12,2,>04C3,>3CC2,4815,9999              ; CLR R3 / DIV R2,R3
+       DATA TMN13,4,>0704,>0203,>FFFE,>3CC2,4190,9999  ; SETO R4 / LI R3,>FFFE / DIV R2,R3       
        DATA 0
 TMN0   STRI 'LOOP ONLY, PAD'
        EVEN
@@ -5055,6 +5057,10 @@ TMN9   STRI 'VDP DATA WRITE'
 TMN10  STRI 'VDP DATA READ'
        EVEN
 TMN11  STRI 'GROM DATA READ'
+       EVEN
+TMN12  STRI 'DIV Q=0'
+       EVEN
+TMN13  STRI 'DIV Q=>FFFF'       
        EVEN
 TMN_R  STRI 'LOOP ONLY, CART'
        EVEN

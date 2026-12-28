@@ -15,8 +15,8 @@ A 128K cartridge that probes the places where TI-99/4A emulators tend to differ 
 | 7 | CPU edge cases | Self-modifying code, wraparound, `MPY`/`DIV` extremes |
 | 8 | VDP memory and registers | All 16K VRAM, address latch, read-ahead, interrupt enable |
 | 9 | Sprites | Collision rules |
-| 10 | 9901 Timing | Timing of instructions vs the clock across a number of loops |
-| 11 | Speech | ROM read, status, Speak External |
+| 10 | Speech | ROM read, status, Speak External |
+| 11 | 9901 timing | 14 rows: instruction and memory loops, plus one video frame |
 | 12 | Odd workspace pointer | Staged, run last because it can crash a CPU core |
 | last | Summary | PASS/FAIL/SKIP per category and a score |
 
@@ -28,14 +28,15 @@ You need Python 3 and `xas99.py` from the xdt99 tools. Keep `acidtest.asm`, `bui
 python3 build.py /path/to/folder/containing/xas99
 ```
 
-This writes `expected.dat`, `matrix.asm` and `TI-ACID8.bin` (128K, non-inverted "8" bank switching). Choose **TI99-4A EMU ACID TEST** from the console menu. Press any key to move to the next page. Do not hold keys during tests.
+This writes `expected.dat`, `matrix.asm` and `TI-ACID8.bin` (128K, non-inverted "8" bank switching). The repository also includes `ti-acid.rpk` for emulators that load RPK cartridges, such as MAME. Choose **TI99-4A EMU ACID TEST** from the console menu. Press any key to move to the next page. Do not hold keys during tests.
 
 Memory expansion, SAMS and the speech synthesizer are optional. Their tests show SKIP when absent.
 
 ## Reading the screen
 
 * **Page 1** shows each opcode as `OK`, `NO!` (direct form failed) or `XN` (only the `X` form failed). Detail lines (first 8 failures) show: name, operand 1, operand 2, result, expected, flags, expected flags. In each flags word the high byte comes from the run that started with only EQ set, and the low byte from the run that started with L>, A>, C, OV and OP set.
-* **Pages 2-4 and 6-11** show `PASS`, `SKIP`, or `FAIL` followed by *got* and *expected*.
+* **Pages 2-4, 6-10 and 12** show `PASS`, `SKIP`, or `FAIL` followed by *got* and *expected*.
+* **Page 11** shows two readings, the expected value and `OK`, `HI` or `LO` for each row.
 * **Page 5** shows `OK`, `NO!` or `--` (skipped). After `NO!` come the number of failed cases and the first failing opcode word. For `B`, `BL`, `BLWP` and `XOP` the second number is a mask of bad modes (`B`/`BL`/`BLWP`: 1 `*R`, 2 `*R+`, 4 `@A`, 8 `@A(R)`; `XOP`: 1 `R`, 2 `*R`, 4 `*R+`, 8 `@A`, >10 `@A(R)`). `FFFF` means `XOP` hung.
 * **Score** is out of 9900. See Score below.
 * A `?` beside a summary row means its counts do not add up: something corrupted the counters, so no score is given.
@@ -52,7 +53,8 @@ Memory expansion, SAMS and the speech synthesizer are optional. Their tests show
 Real hardware is the authority, then TI's data manuals, then community hardware research. Agreement between emulators is only a hint.
 
 * An earlier build containing pages 1-6 passed every test on a real console with real SAMS. That build froze before the summary. Tests added or changed since (including the new `IDLE` synchronisation) still need hardware confirmation.
-* Pages 7-11, and the current build as a whole, are awaiting hardware results.
+* The expected values on the timing page have had a first round of updates from real NTSC hardware.
+* Pages 7-10 and 12, and the current build as a whole, still need full hardware confirmation.
 * `NO HIT: BOTH OFF LEFT` follows hardware and emulator results. It disagrees with a plain reading of the data manual.
 * The GROM last-2K, fifth-sprite counter, read-ahead buffer and speech expectations rest on community research more than on TI documents.
 * The interpreter used during development shares the author's assumptions and models no interrupts, sprites or speech. It checks the test code, not the hardware.
@@ -65,7 +67,7 @@ The GROM/VDP page and the sprite page check for an F18A or PICO9918. If one answ
 
 The summary shows a score out of **9900**. The score starts at 9900 and subtracts the penalties accumulated by the tests; it is clamped at zero and can never become negative. Skipped tests cost nothing. The score is a weighted compatibility indicator, not a percentage or a direct measure of emulator quality. Penalties reflect a judgement about how much software a fault is likely to break.
 
-The eight category rows and their **TOTAL** are the original functional-test tally. **TIMING TESTS** is a separate row immediately below TOTAL: it reports the timing suite's own PASS, FAIL and SKIP counts and does not change the functional-test totals. The final score includes timing penalties as well as the penalties listed below.
+The eight category rows and their **TOTAL** are the original functional-test tally. **TIMING TESTS** is a separate row immediately above TOTAL with the timing suite's own PASS, FAIL and SKIP counts. **TOTAL** includes both the eight category rows and the timing row. The final score includes timing penalties as well as the penalties listed below.
 
 ### Functional-test penalties
 
@@ -105,40 +107,29 @@ Current expected values and tolerances are:
 | Timing row | Expected ticks | Tolerance |
 |---|---:|---:|
 | LOOP ONLY, PAD | 627 | ±2 |
-| MOV R,R | 1065 | ±2 |
-| A R,R | 1065 | ±2 |
-| SLA R,15 | 1940 | ±2 |
+| MOV R,R | 1064 | ±2 |
+| A R,R | 1064 | ±2 |
+| SLA R,15 | 1939 | ±2 |
 | MPY | 2252 | ±2 |
-| DIV | 4091 | ±4 |
+| DIV | 4377 | ±4 |
 | MOV @PAD,R | 1314 | ±2 |
-| MOV @ROM,R | 1440 | ±2 |
-| MOV R,@32K | 1565 | ±2 |
-| VDP DATA WRITE | 1565 | ±2 |
-| VDP DATA READ | 1440 | ±2 |
+| MOV @ROM,R | 1439 | ±2 |
+| MOV R,@32K | 1564 | ±2 |
+| VDP DATA WRITE | 1564 | ±2 |
+| VDP DATA READ | 1439 | ±2 |
 | GROM DATA READ | 2097 | ±2 |
 | LOOP ONLY, CART | 877 | ±2 |
-| ONE VIDEO FRAME | 781 | ±2 |
+| ONE VIDEO FRAME | 781 (NTSC) or 933 (PAL) | ±2 |
 
-The expected values above are the current **NTSC (60 Hz)** references. The video-frame test currently uses a fixed expected value of 781 ticks; it does not auto-detect PAL/50 Hz timing. A PAL system will therefore be judged against the NTSC reference until PAL detection/reference handling is added.
+The video standard is detected from the first `ONE VIDEO FRAME` reading: above 850 ticks is judged as PAL (50 Hz), otherwise as NTSC (60 Hz). All other rows use the same expected value on both.
 
 **Example:** if `GROM DATA READ` measures 2105 ticks, expected is 2097 and tolerance is 2. The deviation is 8 ticks, so excess is `8 - 2 = 6`; the penalty is `6² = 36` points. If the worse run is 2120, the deviation is 23, excess is 21, and the row reaches the 250-point cap.
 
 The `OK`/`HI`/`LO` status describes timing accuracy, not whether the emulator is fast or slow in an absolute cross-platform sense. `HI` means the measured tick count is above expected; `LO` means it is below expected. The 9901 tick count is used as the measurement unit; one tick is 64 CPU clocks.
 
-
-| Failure | Points |
-|---|---|
-| Page 1: a common opcode (`A`, `AB`, `AI`, `ANDI`, `C`, `CB`, `CI`, `CLR`, `DEC`, `INC`, `INCT`, `DECT`, `LI`, `MOV`, `MOVB`, `ORI`, `S`, `SB`, `SLA`, `SRA`, `SRL`) | 200 |
-| Page 1: any other opcode | 100 |
-| Page 5: an instruction with any bad addressing case (details: `NO!`, failed count, first opcode or mode mask) | 100 |
-| `ALL JUMPS VS ALL STATUS`, `BL SAVES RETURN IN R11`, `BLWP SAVES WP PC ST`, `RTWP LOADS STATUS`, `LIMI 2 TAKES INTERRUPT`, `GROM 0 STARTS WITH >AA` | 1000 |
-| `MOV *R0+,*R0+ SRC ORDER`, `A R0,*R1+ DEST ORDER`, `WORD AT ODD ADDRESS`, `AUTOINC BYTE 1 WORD 2`, `MOVB KEEPS OTHER BYTE`, `LIMI 0 BLOCKS INTERRUPT`, `LIMI SETS STATUS MASK`, `VDP INT FLAG AND CRU BIT`, `SCRATCH READ VIA >8000`, `SCRATCH WRITE VIA >8100`, `SCRATCH MIRROR >8200`, `GROM WRAPS WITHIN 8K`, `GROM ADDR READS AS NEXT`, `ALL 16K VRAM, NO ALIASING`, `VRAM ADDRESS WRAPS 16K`, `VRAM READ AUTOINCREMENT`, `STATUS READ RESETS LATCH`, `DATA READ RESETS LATCH`, `HIT: SPRITES OVERLAP`, `NO HIT: ONLY TOUCHING`, `NO HIT: BLANK PATTERN`, `SBO SBZ TB ON 9901 PINS`, `STCR 1 TO 8 ON KEY ROWS`, `LDCR SENDS LSB FIRST`, `STCR PADS WITH ZEROS`, `REGISTERS ARE MEMORY` | 250 |
-| `DIV OVERFLOW, NO CHANGE`, `SHIFT COUNT FROM R0`, `SHIFT R0=16 MEANS 16`, `SLA SETS OVERFLOW`, `SCRATCHPAD MIRRORS`, `BYTE WRITE TO 32K RAM`, `XOP 2 CONTEXT SWITCH`, `VDP PORT MIRRORS`, `CONSOLE ROM IGNORES WRITE`, `BL *R11 USES OLD R11`, `SAMS PAGES HOLD DATA`, `SAMS ONE PAGE, 2 WINDOWS`, `SAMS PASS MODE IS PAGE 2`, `SAMS REG READS BOTH BYTES`, `ALL RAM, ALL 4 MIRRORS`, `GROM READ VIA BASE 1`, `GROM ADDRESS VIA BASE 1`, `CONSOLE GROM ON 16 BASES`, `9901 MASK BLOCKS VDP INT`, `SPRITE HIT RELATCHES`, `FIFTH SPRITE FLAG AND NUM`, `WRITE FILLS READ BUFFER`, `INT OFF: FLAG, NO LINE`, `INT ON WITH FLAG SET`, `HIT: TRANSPARENT SPRITES`, `HIT: EARLY CLOCK IS -32`, `HIT: Y >FF IS TOP LINE`, `NO HIT: AFTER >D0`, `NO HIT: HIDDEN 5TH`, `HIT: MAGNIFIED REACHES`, `HIT: 16X16 REACHES`, `NO HIT: SCREEN BLANKED`, `SPRITE TABLE REG MASKS`, `SPEECH ROM BYTE 0 IS >AA`, `ROM ADDRESS STEPS ON`, `ROM ADDRESS RELOADS`, `IDLE STATUS AFTER RESET`, `SPEAK EXTERNAL TALKS`, `TALK ENDS, FIFO EMPTY`, `CRU DISPLACEMENT SIGNED`, `SBO SBZ KEEP STATUS`, `LDCR STCR 1 TO 6 BITS`, `LDCR ALL 5 MODES`, `STCR ALL 5 MODES`, `LDCR *R+ STEPS 1 OR 2`, `STCR *R+ STEPS 1 OR 2`, `LDCR BYTE AT ODD ADDRESS`, `LDCR BYTE STATUS, PARITY`, `LDCR WORD STATUS`, `STCR STATUS, PARITY`, `9901 TIMER COUNTS DOWN`, `STWP STORES WP`, `MOV *R1+,R1`, `MOV R1,*R1+`, `A *R1+,R1`, `DIV BY ZERO OVERFLOWS`, `OVERLAPPING WORKSPACES`, `RTWP RESTORES INT MASK`, `SWPB ODD ADDRESS` | 50 |
-| `MPY R15 SPILLS PAST WS`, `X OF A JUMP`, `RSET CLEARS INT MASK`, `IDLE WAITS FOR INTERRUPT`, `SAMS REGS HIDE WHEN OFF`, `GROM ADDR VIA BASE 15`, `GROM LAST 2K OR-MIRRORS`, `5S NUMBER STOPS AT >D0 5`, `5S NUMBER STOPS AT >D0 20`, `5S NUMBER COUNTS TO 31`, `REGISTER NUMBER IS 3 BITS`, `NO HIT: BOTH OFF LEFT`, `NO HIT: TEXT MODE`, `R12 UNUSED BITS IGNORED`, `9901 REPEATS EVERY 32`, `CKON CKOF LREX HARMLESS`, `RUN JUST-WRITTEN CODE`, `INDEX ADDRESS WRAPS 64K`, `MPY >FFFF BY >FFFF`, `DIV LARGEST QUOTIENT`, `DIV R15 SPILLS PAST WS`, `X OF AN X`, `B *R11+ STEPS R11`, `ODD WP: WRITE A REGISTER`, `ODD WP: READ A REGISTER`, `ODD WP: BLWP`, `ODD WP: RTWP` | 10 |
-
 ## 9901 timing page
 
-Raw measurements vs actual hardware expectations. One tick is 64 CPU clocks. Each row times 2000 passes of a `DEC`/`JNE` loop around one instruction, twice; `ONE VIDEO FRAME` is interrupt to interrupt. Please report the whole screen, with the console type (50 or 60 Hz) and any expansion hardware.
+Page 11 shows the raw measurements against the expected values above. One tick is 64 CPU clocks. Each row times 2000 passes of a `DEC`/`JNE` loop around one instruction, twice; `ONE VIDEO FRAME` is interrupt to interrupt. The page is scored (see Timing-test penalties). Please report the whole screen, with the console type (50 or 60 Hz) and any expansion hardware.
 
 ## Test reference
 
@@ -300,7 +291,10 @@ Table base masks that only change what is displayed (such as bitmap mode) cannot
 | `SPEAK EXTERNAL TALKS` | Speak External with 16 silent bytes starts talking with the buffer not low. | FIFO or talk status not modelled. |
 | `TALK ENDS, FIFO EMPTY` | When the data runs out, talking stops with the buffer low and empty. | Speech never ends, or flags wrong. |
 
-### Page 11: odd workspace pointer
+### Page 11: 9901 timing
+See [9901 timing page](#9901-timing-page) and [Timing-test penalties](#timing-test-penalties).
+
+### Page 12: odd workspace pointer
 | Test on screen | What it does | A FAIL usually means |
 |---|---|---|
 | `ODD WP: WRITE A REGISTER` | With WP=>83A1 a register write lands at >83A0. Simplest odd-WP step. | WP bit 15 not masked. Later steps are skipped. |
