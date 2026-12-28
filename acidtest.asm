@@ -2489,7 +2489,7 @@ SLINE  MOV  R15,R0
        JNE  SLINE
 
 * Add timing-test results into the grand totals before printing TOTAL.
-       LI   R0,16              ; 12 instruction tests + CART + video frame
+       LI   R0,17              ; 12 instruction tests + CART + video frame
        S    @TMCOUNT,R0
        MOV  R0,@TMFAIL
        CLR  @TMSKIP
@@ -5033,6 +5033,7 @@ TMTAB
        DATA TMN11,2,>D0E0,>9800,2097,2
        DATA TMN12,2,>04C3,>3CC2,4815,9999              ; CLR R3 / DIV R2,R3
        DATA TMN13,4,>0704,>0203,>FFFE,>3CC2,4190,9999  ; SETO R4 / LI R3,>FFFE / DIV R2,R3       
+       DATA TMN14,4,>04C4,>0203,>8000,>3CC2,5127,9999   ; CLR R4 / LI R3,>8000 / DIV R2,R3       
        DATA 0
 TMN0   STRI 'LOOP ONLY, PAD'
        EVEN
@@ -5062,6 +5063,8 @@ TMN12  STRI 'DIV Q=0'
        EVEN
 TMN13  STRI 'DIV Q=>FFFF'       
        EVEN
+TMN14  STRI 'DIV Q=>8000'
+       EVEN       
 TMN_R  STRI 'LOOP ONLY, CART'
        EVEN
 TMN_F  STRI 'ONE VIDEO FRAME'
