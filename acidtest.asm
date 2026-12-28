@@ -4820,7 +4820,7 @@ TMROM  MOV  R8,R0             ; empty loop from cartridge ROM
        MOV  R8,R0             ; one video frame, interrupt to interrupt
        LI   R9,TMN_F
        BL   @PRMSG
-       LI   R9,781             ; fixed NTSC reference for now
+       LI   R9,780            ; fixed NTSC reference for now
        LI   R10,2
        CLR  @TMCOL
        MOV  R8,R0             ; preserve the original baseline setup
@@ -5020,16 +5020,16 @@ NUM    LI   R4,10
 
 TMTAB
        DATA TMN0,0,627,2
-       DATA TMN1,1,>C0C2,1065,2
-       DATA TMN2,1,>A0C2,1065,2
-       DATA TMN3,1,>0AF3,1940,2
+       DATA TMN1,1,>C0C2,1064,2
+       DATA TMN2,1,>A0C2,1064,2
+       DATA TMN3,1,>0AF3,1939,2
        DATA TMN4,1,>38C2,2252,2
-       DATA TMN5,1,>3CC2,4091,4
+       DATA TMN5,1,>3CC2,4377,4
        DATA TMN6,2,>C0E0,>8370,1314,2
-       DATA TMN7,2,>C0E0,>6000,1440,2
-       DATA TMN8,2,>C802,>A000,1565,2
-       DATA TMN9,2,>D802,>8C00,1565,2
-       DATA TMN10,2,>D0E0,>8800,1440,2
+       DATA TMN7,2,>C0E0,>6000,1439,2
+       DATA TMN8,2,>C802,>A000,1564,2
+       DATA TMN9,2,>D802,>8C00,1564,2
+       DATA TMN10,2,>D0E0,>8800,1439,2
        DATA TMN11,2,>D0E0,>9800,2097,2
        DATA 0
 TMN0   STRI 'LOOP ONLY, PAD'
