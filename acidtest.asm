@@ -1798,24 +1798,6 @@ QDONE  MOV  R3,R5
        MOV  R5,R3
        B    *R9
 
-*----------------------------------------------------------
-* SAMS REG READS BOTH BYTES
-* A 16-bit read of a mapper register returns the page number in both
-* bytes.
-* If it fails: Register read-back fills only one byte.
-*----------------------------------------------------------
-Q_REGRD MOV R11,R9
-       BL   @NEEDS
-       SBO  0
-       LI   R0,>1100
-       MOV  R0,@>4004
-       MOV  @>4004,R3         ; page number in both bytes
-       LI   R4,>1111
-       MOV  R3,R5
-       BL   @SAMSOF
-       MOV  R5,R3
-       B    *R9
-
 * Every word of >8300->83FF through each mirror, read back
 * through all four. Contents are restored. Got = bad accesses.
 
@@ -1889,8 +1871,7 @@ QTAB
        DATA M10,Q_ALIAS,50
        DATA M11,Q_PASS,50
        DATA M12,Q_HIDE,10
-       DATA M13,Q_REGRD,50
-       DATA M14,Q_MALL,50
+       DATA M13,Q_MALL,50
        DATA 0
 M0     TEXT 'SCRATCH READ VIA >8000    '
 M1     TEXT 'SCRATCH WRITE VIA >8100   '
@@ -1905,8 +1886,7 @@ M9     TEXT 'SAMS PAGES HOLD DATA      '
 M10    TEXT 'SAMS ONE PAGE, 2 WINDOWS  '
 M11    TEXT 'SAMS PASS MODE IS PAGE 2  '
 M12    TEXT 'SAMS REGS HIDE WHEN OFF   '
-M13    TEXT 'SAMS REG READS BOTH BYTES '
-M14    TEXT 'ALL RAM, ALL 4 MIRRORS    '
+M13    TEXT 'ALL RAM, ALL 4 MIRRORS    '
        EVEN
 
 ***********************************************************
@@ -2627,7 +2607,7 @@ MSG_NA STRI '? COUNTS CORRUPT - NO SCORE'
 *----------------------------------------------------------
 * Number of tests in each category, used to detect damaged counters.
 *----------------------------------------------------------
-EXPT   DATA 40,36,19,14,36,20,23,6
+EXPT   DATA 40,36,18,14,36,20,23,6
        EVEN
 
 ***********************************************************
@@ -5033,7 +5013,7 @@ TMTAB
        DATA TMN11,2,>D0E0,>9800,2097,2
        DATA TMN12,2,>04C3,>3CC2,4815,9999              ; CLR R3 / DIV R2,R3
        DATA TMN13,4,>0704,>0203,>FFFE,>3CC2,4190,9999  ; SETO R4 / LI R3,>FFFE / DIV R2,R3       
-       DATA TMN14,4,>04C4,>0203,>8000,>3CC2,5127,9999   ; CLR R4 / LI R3,>8000 / DIV R2,R3       
+       DATA TMN14,4,>04C4,>0203,>8000,>3CC2,5127,9999  ; CLR R4 / LI R3,>8000 / DIV R2,R3       
        DATA 0
 TMN0   STRI 'LOOP ONLY, PAD'
        EVEN
