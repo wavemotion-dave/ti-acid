@@ -1,4 +1,6 @@
 * TI99-4A EMULATOR ACID TEST
+* (c) 2026 by wavemotion-dave
+*
 * 128K cartridge: 16 x 8K banks, non-inverted ("8" type)
 * Writing to >6000/>6002/>6004/>6006 selects bank 0/1/2/3 ... >601E selects 15
 *
@@ -68,6 +70,9 @@ BADF   EQU  >835A             ; summary: counters do not add up
 ODDF   EQU  >835A             ; odd-WP page: an earlier step failed
 BANKB  EQU  >6016
 VLOSS  EQU  VTAL+48           ; points lost, in VRAM
+TMCOUNT EQU >8398             ; timing passes (reuses F18 scratch after tests)
+TMFAIL  EQU >839A             ; timing failures
+TMSKIP  EQU >839C             ; timing skips
 WEIGHT EQU  >839C             ; penalty of the running test
 LOSSV  EQU  >839E             ; summary copy of VLOSS
 BANKC  EQU  >6018
@@ -2446,7 +2451,7 @@ SUMM   MOV  R11,R14
        MOVB @VDPRD,@LOSSV+1
        CLR  @BADF
        BL   @CLS
-       LI   R0,1*40+10
+       LI   R0,1*40+11
        LI   R9,MSG_S1
        BL   @PRMSG
        LI   R0,4*40
@@ -2493,13 +2498,13 @@ SLINE  MOV  R15,R0
        LI   R13,TALLY
        BL   @ROW3
 
-       LI   R0,17*40+4
+       LI   R0,18*40+6
        LI   R9,MSG_SC
        BL   @PRMSG
        MOV  @BADF,R0          ; bad counters: no score
        JEQ  !
        LI   R9,MSG_NA
-       LI   R0,18*40+4
+       LI   R0,18*40+6
        BL   @PRMSG
        B    @FOOT
 !      LI   R0,9900           ; score = 9900 - points lost
@@ -2509,10 +2514,20 @@ SLINE  MOV  R15,R0
        JMP  SHSC
 !      CLR  R0
 SHSC   BL   @PRNUM
-       LI   R0,17*40+24
+       LI   R0,18*40+26
        LI   R9,MSG_OF
        BL   @PRMSG
-       LI   R0,20*40+4
+       LI   R0,14*40
+       LI   R9,MSG_TMP
+       BL   @PRMSG
+       LI   R0,14              ; 12 instruction tests + CART + video frame
+       S    @TMCOUNT,R0
+       MOV  R0,@TMFAIL
+       CLR  @TMSKIP
+       LI   R13,TMCOUNT       ; pass, fail, skip columns
+       LI   R15,14*40
+       BL   @ROW3
+       LI   R0,20*40+6
        LI   R9,MSG_NS
        BL   @PRMSG
 FOOT   LI   R0,22*40+10
@@ -2589,13 +2604,15 @@ MSG_S2 STRI 'CATEGORY               PASS FAIL SKIP'
        EVEN
 MSG_TOT STRI 'TOTAL'
        EVEN
+MSG_TMP STRI 'TIMING TESTS'
+       EVEN
 MSG_SC STRI 'TI99/4A SCORE: '
        EVEN
 MSG_OF STRI ' OF 9900'
        EVEN
 MSG_NS STRI 'SKIPPED TESTS ARE NOT SCORED'
        EVEN
-MSG_V1 STRI 'TI-ACID VERSION 0.6'
+MSG_V1 STRI 'TI-ACID VERSION 0.7'
        EVEN
 MSG_V2 STRI 'AI WRANGLING BY WAVEMOTION'
        EVEN
@@ -4726,25 +4743,31 @@ ON3    TEXT 'ODD WP: RTWP              '
        EVEN
 
 ***********************************************************
-* BANK 12 - raw timing from the 9901 clock. No PASS/FAIL:
-* the numbers are evidence to collect from real consoles.
-* One tick = 64 CPU clocks (about 21.3 us). Each row is a
-* 2000-pass loop (DEC R1, JNE) around one instruction, with
-* the workspace in scratchpad. Two runs show the jitter.
+* BANK 12 - 9901 timing compliance test.
+* Each loop measurement is 2000 passes. Both runs are shown,
+* together with the expected value and the compliance result.
+* A reading outside tolerance adds (excess ticks squared) to VLOSS.
+* Video-frame expected value is temporarily fixed at 781 ticks (NTSC).
 ***********************************************************
        BANK 12
 
 TCODE  EQU  >8360             ; loop under test (up to 6 words)
-TMCOL  EQU  >836E
+TMCOL  EQU  >836E             ; run-column toggle
+TMREAD1 EQU >8358             ; first reading (NUM uses >8352->8357)
+TMREAD2 EQU >835C             ; second reading
 PASSES EQU  2000
 
 TIMING MOV  R11,@RUNRET
+       CLR  @TMCOUNT          ; fresh count for the timing compliance run
        BL   @CLS
        CLR  R0
        LI   R9,MSG_TM
        BL   @PRMSG
        LI   R0,40
        LI   R9,MSG_TM2
+       BL   @PRMSG
+       LI   R0,2*40+17
+       LI   R9,MSG_TM3
        BL   @PRMSG
        CLR  @TMCOL
        CLR  R12
@@ -4759,11 +4782,13 @@ TMROW  MOV  *R7+,R9           ; name
        LI   R1,TCODE          ; build: body, DEC R1, JNE, RT
        MOV  *R7+,R4           ; body words
        MOV  R4,R5
-       JEQ  !
+       JEQ  TMBDY
 TMCP   MOV  *R7+,*R1+
        DEC  R5
        JNE  TMCP
-!      LI   R0,>0601          ; DEC R1
+TMBDY  MOV  *R7+,R9           ; expected ticks
+       MOV  *R7+,R10          ; tolerance
+       LI   R0,>0601          ; DEC R1
        MOV  R0,*R1+
        MOV  R4,R0             ; JNE back to TCODE
        NEG  R0
@@ -4778,9 +4803,11 @@ TMCP   MOV  *R7+,*R1+
        AI   R8,40
        JMP  TMROW
 
-TMROM  MOV  R8,R0             ; the empty loop from cartridge ROM
+TMROM  MOV  R8,R0             ; empty loop from cartridge ROM
        LI   R9,TMN_R
        BL   @PRMSG
+       LI   R9,877
+       LI   R10,2
        LI   R6,ROMLP
        BL   @TMTWO
        AI   R8,40
@@ -4788,11 +4815,15 @@ TMROM  MOV  R8,R0             ; the empty loop from cartridge ROM
        MOV  R8,R0             ; one video frame, interrupt to interrupt
        LI   R9,TMN_F
        BL   @PRMSG
-       MOV  R8,R0
+       LI   R9,781             ; fixed NTSC reference for now
+       LI   R10,2
+       CLR  @TMCOL
+       MOV  R8,R0             ; preserve the original baseline setup
        AI   R0,22
        BL   @SETPOS
        BL   @FRAME
        BL   @FRAME
+       BL   @TMSCORE
        MOV  @RUNRET,R11
        RT
 
@@ -4800,15 +4831,17 @@ ROMLP  DEC  R1
        JNE  ROMLP
        RT
 
-* run the loop at R6 twice and print both tick counts
+* Run the instruction loop at R6 twice and score the two readings.
+* R9=expected, R10=tolerance.
 TMTWO  MOV  R11,R13
-       MOV  R8,R0
-       AI   R0,22
-       BL   @SETPOS
+       CLR  @TMCOL
        BL   @TMONE
        BL   @TMONE
+       BL   @TMSCORE
        B    *R13
 
+* Instruction timing only. The video-frame measurement deliberately
+* uses the original FRAME routine below, exactly as in the baseline.
 TMONE  MOV  R11,R14
        MOVB @VDPSTA,R0
        CLR  R12
@@ -4825,30 +4858,112 @@ TMONE  MOV  R11,R14
        BL   @TSTART
        BL   *R6
        BL   @TSTOP
-       MOV  R8,R0             ; the loop moved the VDP address
-       AI   R0,22
+       MOV  @TMCOL,R15
+       JNE  TMSTORE2
+       MOV  R5,@TMREAD1
+       JMP  TMPRINT
+TMSTORE2 MOV R5,@TMREAD2
+TMPRINT MOV  R8,R0
+       AI   R0,16
        MOV  @TMCOL,R15
        JEQ  !
-       AI   R0,7
+       AI   R0,6
 !      BL   @SETPOS
        BL   @NUM
        INV  @TMCOL            ; alternate RUN 1 / RUN 2
        B    *R14
 
+* Original baseline video-frame measurement. Keep this sequence intact:
+* wait for frame interrupt, start 9901 clock, wait for next interrupt,
+* stop clock. Only the result capture/display is added around it.
 FRAME  MOV  R11,R14
        BL   @VWAIT
        BL   @TSTART
        BL   @VWAIT
        BL   @TSTOP
+       MOV  @TMCOL,R15
+       JNE  TMFR2
+       MOV  R5,@TMREAD1
+       JMP  TMFRPRINT
+TMFR2  MOV  R5,@TMREAD2
+TMFRPRINT
        MOV  R8,R0
-       AI   R0,22
+       AI   R0,16
        MOV  @TMCOL,R15
        JEQ  !
-       AI   R0,7
+       AI   R0,6
 !      BL   @SETPOS
        BL   @NUM
        INV  @TMCOL
        B    *R14
+
+* Compare both runs, add squared excess beyond tolerance to VLOSS,
+* capped at 250 points per timing row; then print EXP and OK/HI/LO.
+* R9=expected, R10=tolerance.
+TMSCORE
+       MOV  R11,R12            ; preserve caller return across nested BL calls
+       MOV  @TMREAD1,R0
+       BL   @TMEXCESS
+       MOV  R2,R6              ; largest excess so far
+       MOV  R3,@TMCOL          ; direction: 1=HI, -1=LO
+       MOV  @TMREAD2,R0
+       BL   @TMEXCESS
+       C    R2,R6
+       JH   TMNEW
+       JMP  TMSCOR
+TMNEW  MOV  R2,R6
+       MOV  R3,@TMCOL
+
+TMSCOR MOV  @TMCOL,R10         ; direction, tolerance no longer needed
+       CI   R6,15              ; keep one timing result from dominating score
+       JH   TMCAP
+       MOV  R6,R0
+       MPY  R6,R0              ; penalty = excess squared (small deviations)
+       MOV  R1,R2
+       JMP  TMADD
+TMCAP  LI   R2,250             ; maximum penalty for any one timing row
+TMADD  LI   R1,VLOSS
+       BL   @ADDV
+
+       MOV  R8,R0
+       AI   R0,29
+       BL   @SETPOS
+       MOV  R9,R5
+       BL   @NUM
+       MOV  R8,R0
+       AI   R0,38
+       BL   @SETPOS
+       MOV  R10,R0
+       JEQ  TMOK
+       JLT  TMLO
+       LI   R9,MSG_HI
+       JMP  TMSTAT
+TMLO   LI   R9,MSG_LO
+       JMP  TMSTAT
+TMOK   INC  @TMCOUNT          ; an OK result is one timing-test pass
+       LI   R9,MSG_OK2
+TMSTAT MOV  R8,R0
+       AI   R0,38
+       BL   @PRMSG
+       B    *R12               ; return to TMTWO or TIMING, not nested BL site
+
+* Return R2=excess beyond tolerance, R3=direction (1 high, -1 low).
+* R0=reading, R9=expected, R10=tolerance.
+TMEXCESS MOV R0,R2
+       S    R9,R2
+       CLR  R3
+       JLT  TMEXLO
+       LI   R3,1
+       JMP  TMEXABS
+TMEXLO NEG  R2
+       SETO R3
+TMEXABS C   R2,R10
+       JH   TMEXOUT
+       CLR  R2
+       CLR  R3
+       RT
+TMEXOUT S   R10,R2
+       RT
 
 TSTART CLR  R12               ; clock mode, load >3FFF, run
        LI   R0,>7FFF
@@ -4865,7 +4980,7 @@ TSTOP  CLR  R12               ; R5 = ticks elapsed
        AI   R5,>3FFF
        RT
 
-* print R5 as 5 digits at the current VDP address
+* Print R5 as 5 digits at the current VDP address.
 NUM    LI   R4,10
        LI   R3,TMP+5
 !      CLR  R0
@@ -4890,18 +5005,18 @@ NUM    LI   R4,10
        RT
 
 TMTAB
-       DATA TMN0,0
-       DATA TMN1,1,>C0C2
-       DATA TMN2,1,>A0C2
-       DATA TMN3,1,>0AF3
-       DATA TMN4,1,>38C2
-       DATA TMN5,1,>3CC2
-       DATA TMN6,2,>C0E0,>8370
-       DATA TMN7,2,>C0E0,>6000
-       DATA TMN8,2,>C802,>A000
-       DATA TMN9,2,>D802,>8C00
-       DATA TMN10,2,>D0E0,>8800
-       DATA TMN11,2,>D0E0,>9800
+       DATA TMN0,0,627,2
+       DATA TMN1,1,>C0C2,1065,2
+       DATA TMN2,1,>A0C2,1065,2
+       DATA TMN3,1,>0AF3,1940,2
+       DATA TMN4,1,>38C2,2252,2
+       DATA TMN5,1,>3CC2,4091,4
+       DATA TMN6,2,>C0E0,>8370,1314,2
+       DATA TMN7,2,>C0E0,>6000,1440,2
+       DATA TMN8,2,>C802,>A000,1565,2
+       DATA TMN9,2,>D802,>8C00,1565,2
+       DATA TMN10,2,>D0E0,>8800,1440,2
+       DATA TMN11,2,>D0E0,>9800,2097,2
        DATA 0
 TMN0   STRI 'LOOP ONLY, PAD'
        EVEN
@@ -4923,15 +5038,23 @@ TMN8   STRI 'MOV R,@32K'
        EVEN
 TMN9   STRI 'VDP DATA WRITE'
        EVEN
-TMN10   STRI 'VDP DATA READ'
+TMN10  STRI 'VDP DATA READ'
        EVEN
-TMN11   STRI 'GROM DATA READ'
+TMN11  STRI 'GROM DATA READ'
        EVEN
-TMN_R  STRI 'LOOP ONLY, CART ROM'
+TMN_R  STRI 'LOOP ONLY, CART'
        EVEN
 TMN_F  STRI 'ONE VIDEO FRAME'
        EVEN
-MSG_TM STRI '9901 TIMING (NOT SCORED)'
+MSG_TM STRI '9901 TIMING COMPLIANCE TEST'
        EVEN
-MSG_TM2 STRI 'TICKS, 2000 LOOPS      RUN 1  RUN 2'
+MSG_TM2 STRI 'TICKS, 2000 LOOPS'
+       EVEN
+MSG_TM3 STRI 'RUN1  RUN2    EXP    ST'
+       EVEN
+MSG_OK2 STRI 'OK'
+       EVEN
+MSG_HI STRI 'HI'
+       EVEN
+MSG_LO STRI 'LO'
        EVEN
