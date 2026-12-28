@@ -2488,12 +2488,11 @@ SLINE  MOV  R15,R0
        CI   R7,8
        JNE  SLINE
 
-* Add timing-test results into the grand totals.
-       LI   R0,14             ; 12 instruction tests + CART + video frame
+* Add timing-test results into the grand totals before printing TOTAL.
+       LI   R0,14              ; 12 instruction tests + CART + video frame
        S    @TMCOUNT,R0
        MOV  R0,@TMFAIL
        CLR  @TMSKIP
-
        A    @TMCOUNT,R5
        A    @TMFAIL,R6
        A    @TMSKIP,R8
@@ -4829,6 +4828,15 @@ TMROM  MOV  R8,R0             ; empty loop from cartridge ROM
        BL   @SETPOS
        BL   @FRAME
        BL   @FRAME
+
+* Select video standard from RUN1 only.
+       MOV  @TMREAD1,R0
+       CI   R0,850
+       JH   TMPAL
+       LI   R9,781            ; NTSC expected frame ticks
+       JMP  TMFRAME_SCORE
+TMPAL  LI   R9,933            ; PAL expected frame ticks
+TMFRAME_SCORE
        BL   @TMSCORE
        MOV  @RUNRET,R11
        RT
