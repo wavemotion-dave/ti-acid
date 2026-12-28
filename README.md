@@ -310,10 +310,10 @@ Table base masks that only change what is displayed (such as bitmap mode) cannot
 
 ## Not covered
 
-Cycle timing, visual output (modes, colors, bitmap masks), sound, disk and other peripherals, cartridge GROMs that differ per base, and SAMS pages beyond the first few (size detection).
+Visual output (modes, colors, bitmap masks), sound, disk and other peripherals, cartridge GROMs that differ per base, and SAMS pages beyond the first few (size detection).
 
 ## Credits
 
 The original 'cputest' opcode tester was written from scratch in assembly by PeteE and has been extended with the help of Claude.AI in 2026 by wavemotion-dave
 
-TI-ACID VERSION 0.6. AI wrangling by Wavemotion. Copyright 2026.
+TI-ACID VERSION 0.7. AI wrangling by Wavemotion. Copyright 2026.
