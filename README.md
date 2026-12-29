@@ -72,6 +72,8 @@ The eight category rows and their **TOTAL** are the original functional-test tal
 
 What does the score mean? Nothing really. It's just a benchmark to help emulator and hardware developers get closer to real legacy hardware behavior. Don't read too much into the final percentage... an emulator that scores 95% will run far more than 95% of the programs since the vast majority of programs will not hit the edge cases that TI-ACID uses.
 
+Likewise, a score of 100% doesn't mean the emulation is perfect. It only means that what is currently tested by the TI-ACID program (mainly TMS9900 core and TMS9901 core with some lighter coverage for the VDP, SAMS and Speech) is on solid ground.
+
 The target:
 
 ![Summary Screen](summary.bmp)
