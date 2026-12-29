@@ -30,7 +30,7 @@ python3 build.py /path/to/folder/containing/xas99
 
 This writes `expected.dat`, `matrix.asm` and `TI-ACID8.bin` (128K, non-inverted "8" bank switching). The repository also includes `ti-acid.rpk` for emulators that load RPK cartridges, such as MAME. Choose **TI99-4A EMU ACID TEST** from the console menu. Press any key to move to the next page. Do not hold keys during tests.
 
-Memory expansion, SAMS and the speech synthesizer are optional. Their tests show SKIP when absent.
+Memory expansion, SAMS and the speech synthesizer are optional. Their tests show SKIP when absent. F18A and Pico9918 are both detected but the test expects them to behave like a real TMS9918. If you've got enhanced sprite capability enabled on those devices, expect failures.
 
 ## Reading the screen
 
@@ -67,6 +67,8 @@ The GROM/VDP page and the sprite page check for an F18A or PICO9918. If one answ
 The summary shows a score out of **9900**. The percentage in parentheses is that score as a share of 9900, rounded down, so 100% appears only for a full score. The score starts at 9900 and subtracts the penalties accumulated by the tests; it is clamped at zero and can never become negative. Skipped tests cost nothing. Both are a weighted compatibility indicator, not a share of tests passed or a direct measure of emulator quality. Penalties reflect a judgement about how much software a fault is likely to break.
 
 The eight category rows and their **TOTAL** are the original functional-test tally. **TIMING TESTS** is a separate row immediately above TOTAL with the timing suite's own PASS, FAIL and SKIP counts. **TOTAL** includes both the eight category rows and the timing row. The final score includes timing penalties as well as the penalties listed below.
+
+What does the score mean? Nothing really. It's just a benchmark to help emulator and hardware developers get closer to real legacy hardware behavior. Don't read too much into the final percentage... an emulator that scores 95% will run far more than 95% of the programs since the vast majority of programs will not hit the edge cases that TI-ACID uses.
 
 ### Functional-test penalties
 
