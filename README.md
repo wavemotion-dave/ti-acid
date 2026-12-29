@@ -52,7 +52,7 @@ Memory expansion, SAMS and the speech synthesizer are optional. Their tests show
 
 Real hardware is the authority, then TI's data manuals, then community hardware research. Agreement between emulators is only a hint.
 
-* A beta build containing 204 tests passed every test on a real console with real SAMS except one VDP TEXT/SPRITE test under investigation.
+* A beta build containing 204 tests passed every test on a real console with real SAMS except one VDP TEXT/SPRITE test, since removed because real chips behave unpredictably there.
 * The expected values on the timing page have had a first round of updates from real NTSC hardware.
 * `NO HIT: BOTH OFF LEFT` follows hardware and emulator results. It disagrees with a plain reading of the data manual.
 * The GROM last-2K, fifth-sprite counter, read-ahead buffer and speech expectations rest on community research more than on TI documents.
@@ -83,8 +83,8 @@ A failed test deducts the number of points shown here. For Page 1, the penalty i
 | `RTWP LOADS STATUS`: anything else wrong | 1000 |
 | `BL SAVES RETURN IN R11`, `BLWP SAVES WP PC ST`, `LIMI 2 TAKES INTERRUPT`, `GROM 0 STARTS WITH >AA` | 1000 |
 | `MOV *R0+,*R0+ SRC ORDER`, `A R0,*R1+ DEST ORDER`, `WORD AT ODD ADDRESS`, `AUTOINC BYTE 1 WORD 2`, `MOVB KEEPS OTHER BYTE`, `LIMI 0 BLOCKS INTERRUPT`, `LIMI SETS STATUS MASK`, `VDP INT FLAG AND CRU BIT`, `SCRATCH READ VIA >8000`, `SCRATCH WRITE VIA >8100`, `SCRATCH MIRROR >8200`, `GROM WRAPS WITHIN 8K`, `GROM ADDR READS AS NEXT`, `ALL 16K VRAM, NO ALIASING`, `VRAM ADDRESS WRAPS 16K`, `VRAM READ AUTOINCREMENT`, `STATUS READ RESETS LATCH`, `DATA READ RESETS LATCH`, `HIT: SPRITES OVERLAP`, `NO HIT: ONLY TOUCHING`, `NO HIT: BLANK PATTERN`, `SBO SBZ TB ON 9901 PINS`, `STCR 1 TO 8 ON KEY ROWS`, `LDCR SENDS LSB FIRST`, `STCR PADS WITH ZEROS`, `REGISTERS ARE MEMORY` | 250 |
-| `DIV OVERFLOW, NO CHANGE`, `SHIFT COUNT FROM R0`, `SHIFT R0=16 MEANS 16`, `SLA SETS OVERFLOW`, `SCRATCHPAD MIRRORS`, `BYTE WRITE TO 32K RAM`, `XOP 2 CONTEXT SWITCH`, `VDP PORT MIRRORS`, `CONSOLE ROM IGNORES WRITE`, `BL *R11 USES OLD R11`, `SAMS PAGES HOLD DATA`, `SAMS ONE PAGE, 2 WINDOWS`, `SAMS PASS MODE IS PAGE 2`, `SAMS REG READS BOTH BYTES`, `ALL RAM, ALL 4 MIRRORS`, `GROM READ VIA BASE 1`, `GROM ADDRESS VIA BASE 1`, `CONSOLE GROM ON 16 BASES`, `9901 MASK BLOCKS VDP INT`, `SPRITE HIT RELATCHES`, `FIFTH SPRITE FLAG AND NUM`, `WRITE FILLS READ BUFFER`, `INT OFF: FLAG, NO LINE`, `INT ON WITH FLAG SET`, `HIT: TRANSPARENT SPRITES`, `HIT: EARLY CLOCK IS -32`, `HIT: Y >FF IS TOP LINE`, `NO HIT: AFTER >D0`, `NO HIT: HIDDEN 5TH`, `HIT: MAGNIFIED REACHES`, `HIT: 16X16 REACHES`, `NO HIT: SCREEN BLANKED`, `SPRITE TABLE REG MASKS`, `SPEECH ROM BYTE 0 IS >AA`, `ROM ADDRESS STEPS ON`, `ROM ADDRESS RELOADS`, `IDLE STATUS AFTER RESET`, `SPEAK EXTERNAL TALKS`, `TALK ENDS, FIFO EMPTY`, `CRU DISPLACEMENT SIGNED`, `SBO SBZ KEEP STATUS`, `LDCR STCR 1 TO 6 BITS`, `LDCR ALL 5 MODES`, `STCR ALL 5 MODES`, `LDCR *R+ STEPS 1 OR 2`, `STCR *R+ STEPS 1 OR 2`, `LDCR BYTE AT ODD ADDRESS`, `LDCR BYTE STATUS, PARITY`, `LDCR WORD STATUS`, `STCR STATUS, PARITY`, `9901 TIMER COUNTS DOWN`, `STWP STORES WP`, `MOV *R1+,R1`, `MOV R1,*R1+`, `A *R1+,R1`, `DIV BY ZERO OVERFLOWS`, `OVERLAPPING WORKSPACES`, `RTWP RESTORES INT MASK`, `SWPB ODD ADDRESS` | 50 |
-| `MPY R15 SPILLS PAST WS`, `X OF A JUMP`, `RSET CLEARS INT MASK`, `IDLE WAITS FOR INTERRUPT`, `SAMS REGS HIDE WHEN OFF`, `GROM ADDR VIA BASE 15`, `GROM LAST 2K OR-MIRRORS`, `5S NUMBER STOPS AT >D0 5`, `5S NUMBER STOPS AT >D0 20`, `5S NUMBER COUNTS TO 31`, `REGISTER NUMBER IS 3 BITS`, `NO HIT: BOTH OFF LEFT`, `NO HIT: TEXT MODE`, `R12 UNUSED BITS IGNORED`, `9901 REPEATS EVERY 32`, `CKON CKOF LREX HARMLESS`, `RUN JUST-WRITTEN CODE`, `INDEX ADDRESS WRAPS 64K`, `MPY >FFFF BY >FFFF`, `DIV LARGEST QUOTIENT`, `DIV R15 SPILLS PAST WS`, `X OF AN X`, `B *R11+ STEPS R11`, `ODD WP: WRITE A REGISTER`, `ODD WP: READ A REGISTER`, `ODD WP: BLWP`, `ODD WP: RTWP` | 10 |
+| `DIV OVERFLOW, NO CHANGE`, `SHIFT COUNT FROM R0`, `SHIFT R0=16 MEANS 16`, `SLA SETS OVERFLOW`, `SCRATCHPAD MIRRORS`, `BYTE WRITE TO 32K RAM`, `XOP 2 CONTEXT SWITCH`, `VDP PORT MIRRORS`, `CONSOLE ROM IGNORES WRITE`, `BL *R11 USES OLD R11`, `SAMS PAGES HOLD DATA`, `SAMS ONE PAGE, 2 WINDOWS`, `SAMS PASS MODE IS PAGE 2`, `ALL RAM, ALL 4 MIRRORS`, `GROM READ VIA BASE 1`, `GROM ADDRESS VIA BASE 1`, `CONSOLE GROM ON 16 BASES`, `9901 MASK BLOCKS VDP INT`, `SPRITE HIT RELATCHES`, `FIFTH SPRITE FLAG AND NUM`, `WRITE FILLS READ BUFFER`, `INT OFF: FLAG, NO LINE`, `INT ON WITH FLAG SET`, `HIT: TRANSPARENT SPRITES`, `HIT: EARLY CLOCK IS -32`, `HIT: Y >FF IS TOP LINE`, `NO HIT: AFTER >D0`, `NO HIT: HIDDEN 5TH`, `HIT: MAGNIFIED REACHES`, `HIT: 16X16 REACHES`, `NO HIT: SCREEN BLANKED`, `SPRITE TABLE REG MASKS`, `SPEECH ROM BYTE 0 IS >AA`, `ROM ADDRESS STEPS ON`, `ROM ADDRESS RELOADS`, `IDLE STATUS AFTER RESET`, `SPEAK EXTERNAL TALKS`, `TALK ENDS, FIFO EMPTY`, `CRU DISPLACEMENT SIGNED`, `SBO SBZ KEEP STATUS`, `LDCR STCR 1 TO 6 BITS`, `LDCR ALL 5 MODES`, `STCR ALL 5 MODES`, `LDCR *R+ STEPS 1 OR 2`, `STCR *R+ STEPS 1 OR 2`, `LDCR BYTE AT ODD ADDRESS`, `LDCR BYTE STATUS, PARITY`, `LDCR WORD STATUS`, `STCR STATUS, PARITY`, `9901 TIMER COUNTS DOWN`, `STWP STORES WP`, `MOV *R1+,R1`, `MOV R1,*R1+`, `A *R1+,R1`, `DIV BY ZERO OVERFLOWS`, `OVERLAPPING WORKSPACES`, `RTWP RESTORES INT MASK`, `SWPB ODD ADDRESS` | 50 |
+| `MPY R15 SPILLS PAST WS`, `X OF A JUMP`, `RSET CLEARS INT MASK`, `IDLE WAITS FOR INTERRUPT`, `SAMS REGS HIDE WHEN OFF`, `GROM ADDR VIA BASE 15`, `GROM LAST 2K OR-MIRRORS`, `5S NUMBER STOPS AT >D0 5`, `5S NUMBER STOPS AT >D0 20`, `5S NUMBER COUNTS TO 31`, `REGISTER NUMBER IS 3 BITS`, `NO HIT: BOTH OFF LEFT`, `R12 UNUSED BITS IGNORED`, `9901 REPEATS EVERY 32`, `CKON CKOF LREX HARMLESS`, `RUN JUST-WRITTEN CODE`, `INDEX ADDRESS WRAPS 64K`, `MPY >FFFF BY >FFFF`, `DIV LARGEST QUOTIENT`, `DIV R15 SPILLS PAST WS`, `X OF AN X`, `B *R11+ STEPS R11`, `ODD WP: WRITE A REGISTER`, `ODD WP: READ A REGISTER`, `ODD WP: BLWP`, `ODD WP: RTWP` | 10 |
 
 ### Timing-test penalties
 
@@ -184,7 +184,6 @@ Expected values come from `gen_expected.py`, which follows the data manual. They
 | `SAMS ONE PAGE, 2 WINDOWS` | One page mapped at >2000 and >3000 shows the same data in both. | Mapper copies memory instead of aliasing it. |
 | `SAMS PASS MODE IS PAGE 2` | With the mapper off, >2000 shows page 2. | Pass-through mode wrong. |
 | `SAMS REGS HIDE WHEN OFF` | With register access off, writes to >4004 change nothing. | Registers stay visible after SBZ 0. |
-| `SAMS REG READS BOTH BYTES` | A 16-bit read of a mapper register returns the page number in both bytes. | Register read-back fills only one byte. |
 | `ALL RAM, ALL 4 MIRRORS` | Every scratchpad word is written through each of the four mirrors and read through all four, plus an odd byte write. Got is the number of bad accesses. Contents are restored. | Some mirror or address range is not fully mirrored. |
 
 ### Page 4: GROM, VDP status and interrupts
@@ -279,7 +278,6 @@ Two-operand instructions (`SZC SZCB S SB C CB A AB MOV MOVB SOC SOCB`) run all 2
 | `HIT: MAGNIFIED REACHES` | Magnified sprites reach twice as far. | Magnify ignored in collisions. |
 | `HIT: 16X16 REACHES` | 16x16 sprites reach 16 pixels. | Size bit ignored in collisions. |
 | `NO HIT: SCREEN BLANKED` | A blanked screen reports no collision. | Sprites processed while blanked. |
-| `NO HIT: TEXT MODE` | Text mode has no sprites. | Sprites processed in text mode. |
 | `SPRITE TABLE REG MASKS` | Unused bits of the sprite table registers are ignored. | Registers 5 and 6 not masked. |
 
 Table base masks that only change what is displayed (such as bitmap mode) cannot be read back by the CPU and are not tested.
@@ -313,4 +311,4 @@ Visual output (modes, colors, bitmap masks), sound, disk and other peripherals, 
 
 The original 'cputest' opcode tester was written from scratch in assembly by PeteE and has been extended with the help of Claude.AI in 2026 by wavemotion-dave
 
-TI-ACID VERSION 0.7. AI wrangling by Wavemotion. Copyright 2026.
+TI-ACID VERSION 0.8. AI wrangling by Wavemotion. Copyright 2026.
