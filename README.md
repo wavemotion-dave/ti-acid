@@ -70,6 +70,10 @@ The eight category rows and their **TOTAL** are the original functional-test tal
 
 What does the score mean? Nothing really. It's just a benchmark to help emulator and hardware developers get closer to real legacy hardware behavior. Don't read too much into the final percentage... an emulator that scores 95% will run far more than 95% of the programs since the vast majority of programs will not hit the edge cases that TI-ACID uses.
 
+The target:
+
+![Summary Screen](summary.bmp)
+
 ### Functional-test penalties
 
 A failed test deducts the number of points shown here. For Page 1, the penalty is per failing opcode; for Page 5, it is per instruction with one or more failing addressing cases. For named tests, the penalty is per failed test.
