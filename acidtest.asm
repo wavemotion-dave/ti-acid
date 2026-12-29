@@ -1109,16 +1109,24 @@ SUB    CLR  @TMP
 *----------------------------------------------------------
 * RTWP LOADS STATUS
 * RTWP loads WP, PC and ST from R13-R15.
+* Loads all six status flags with the interrupt mask at 0.
 * If it fails: ST is not fully restored from R15.
+* Penalty: 100 if only OP is wrong, else the table's 1000.
 *----------------------------------------------------------
 T_RTWP LI   R13,>8300
        LI   R14,RT1
-       LI   R15,>A400         ; L> EQ OP
+       LI   R15,>FC00         ; L> A> EQ C OV OP
        RTWP
 RT1    STST R3
        ANDI R3,>FC0F
-       LI   R4,>A400
-       RT
+       LI   R4,>FC00
+       MOV  R3,R0
+       XOR  R4,R0             ; 1 = this bit was wrong
+       CI   R0,>0400          ; only OP?
+       JNE  !
+       LI   R0,100
+       MOV  R0,@WEIGHT        ; replaces the table's penalty
+!      RT
 
 * ---- jumps: RTWP forces each status, then try every jump ----
 
@@ -1127,12 +1135,15 @@ RT1    STST R3
 * Forces all 64 combinations of the six status flags with RTWP and
 * tries all 13 jumps against each. Got/expected is a bit mask of jumps
 * taken for the first bad status.
+* Penalty is per jump that is wrong in any status (see JWGT): 250 for
+* JMP, JEQ, JNE and JLT, 100 for each of the other nine.
 * If it fails: One or more jump conditions are wrong. JH, JL, JHE and
 * JLE (logical compares) and JGT, JLT (arithmetic) are the usual
 * culprits.
 *----------------------------------------------------------
 T_JMP  MOV  R11,R9
        CLR  R6                ; status value
+       CLR  R0                ; jumps wrong in any status
 JSTAT  CLR  R1                ; bit mask of jumps taken
        LI   R2,1              ; current bit
        LI   R10,JTAB
@@ -1148,11 +1159,37 @@ JNOT   SLA  R2,1
        SRL  R3,9              ; index into expected table
        MOV  @JEXP(R3),R4
        MOV  R1,R3
-       C    R3,R4
-       JNE  !
-       AI   R6,>0400
+       XOR  R4,R3             ; 1 = this jump was wrong
+       JEQ  JNXT
+       MOV  R0,R0
+       JNE  !                 ; only the first bad status is shown
+       MOV  R1,R5
+       MOV  R4,R12
+!      SOC  R3,R0
+JNXT   AI   R6,>0400
        JNE  JSTAT
-!      B    *R9
+       CLR  R3                ; all right: got = expected
+       CLR  R4
+       MOV  R0,R0
+       JEQ  JDONE
+       CLR  R1                ; add up the penalties
+       LI   R2,1
+       LI   R10,JWGT
+JSUM   COC  R2,R0             ; was this jump ever wrong?
+       JNE  !
+       A    *R10,R1
+!      INCT R10
+       SLA  R2,1
+       CI   R10,JWGTE
+       JNE  JSUM
+       MOV  R1,@WEIGHT        ; replaces the table's penalty
+       MOV  R5,R3
+       MOV  R12,R4
+JDONE  B    *R9
+* points per jump, same order as JTAB
+JWGT   DATA 250,250,100,250,100,100,250     ; JMP JLT JLE JEQ JHE JGT JNE
+       DATA 100,100,100,100,100,100         ; JNC JOC JNO JL JH JOP
+JWGTE
 JTAB   DATA S_JMP,S_JLT,S_JLE,S_JEQ,S_JHE,S_JGT,S_JNE
        DATA S_JNC,S_JOC,S_JNO,S_JL,S_JH,S_JOP
 JTABE
@@ -2487,7 +2524,7 @@ SLINE  MOV  R15,R0
        LI   R13,TALLY
        BL   @ROW3
 
-       LI   R0,18*40+6
+       LI   R0,18*40+2
        LI   R9,MSG_SC
        BL   @PRMSG
        MOV  @BADF,R0          ; bad counters: no score
@@ -2502,10 +2539,42 @@ SLINE  MOV  R15,R0
        S    @LOSSV,R0
        JMP  SHSC
 !      CLR  R0
-SHSC   BL   @PRNUM
-       LI   R0,18*40+26
+SHSC   MOV  R0,R5             ; keep the score (PRNUM trashes R0-R4)
+       BL   @PRNUM
+       LI   R0,18*40+22
        LI   R9,MSG_OF
        BL   @PRMSG
+       CLR  R1                ; percentage = score / 99, rounded down
+       MOV  R5,R2             ; so 100% means a full 9900
+       LI   R0,99
+       DIV  R0,R1             ; R1 = 0..100
+       LI   R0,18*40+30
+       LI   R9,MSG_LP
+       BL   @PRMSG            ; R1 survives; digits follow on
+       CI   R1,100
+       JNE  !
+       LI   R0,>3100          ; '1', leaving 00
+       MOVB R0,@VDPWD
+       LI   R0,>3000
+       MOVB R0,@VDPWD
+       MOVB R0,@VDPWD
+       JMP  PCEND
+!      MOV  R1,R2
+       CLR  R1
+       LI   R0,10
+       DIV  R0,R1             ; R1 = tens, R2 = ones
+       MOV  R1,R1
+       JEQ  !                 ; no leading zero
+       SLA  R1,8
+       AI   R1,>3000
+       MOVB R1,@VDPWD
+!      SLA  R2,8
+       AI   R2,>3000
+       MOVB R2,@VDPWD
+PCEND  LI   R0,>2500          ; '%'
+       MOVB R0,@VDPWD
+       LI   R0,>2900          ; ')'
+       MOVB R0,@VDPWD
        LI   R0,14*40
        LI   R9,MSG_TMP
        BL   @PRMSG
@@ -2594,6 +2663,8 @@ MSG_TMP STRI 'TIMING TESTS'
 MSG_SC STRI 'TI99/4A SCORE: '
        EVEN
 MSG_OF STRI ' OF 9900'
+       EVEN
+MSG_LP STRI ' ('
        EVEN
 MSG_NS STRI 'SKIPPED TESTS ARE NOT SCORED'
        EVEN
