@@ -1677,12 +1677,26 @@ T_XOP  MOV  @>0048,R0         ; XOP 2 vector in console ROM
        LI   R0,>0460          ; put B @XOPH at >8300
        LI   R1,XOPH
        CLR  @TMP+2
+* Trap for a core that uses the XOP number as the vector address:
+* XOP 2 then loads WP from >0002 and PC from >0004, which is >83C0.
+* Put B @XTRAP there so it reports FAIL instead of running wild.
+       MOV  @>83C0,@TMP+4     ; keep the random seed
+       MOV  R0,@>83C0         ; R0 is still >0460 = B @
+       LI   R0,XTRAP
+       MOV  R0,@>83C2
+       LI   R0,>0460
        XOP  @TMP,2             ; source address is TMP
 XBACK  BL   @WDOFF
+       CLR  @>83C2            ; remove the trap
+       MOV  @TMP+4,@>83C0
        LI   R4,1
        MOV  @TMP+2,R3
        B    *R9
-XHUNG  LI   R3,>FFFF          ; never came back
+XTRAP  LWPI >8300             ; wrong vector: get our registers back
+       BL   @WDOFF
+XHUNG  CLR  @>83C2
+       MOV  @TMP+4,@>83C0
+       LI   R3,>FFFF          ; never came back
        LI   R4,1
        B    *R9
 XSKIP  B    @SKIP
@@ -2735,6 +2749,67 @@ F18TG3 MOV  @CATP,R1          ; scored as usual, tagged [F18A]
 
 MSG_T4 STRI 'GROM, VDP AND INTERRUPTS       GOT  EXP'
        EVEN
+*----------------------------------------------------------
+* 5TH SPRITE FLAG CLEARS
+* Five sprites on a line set the flag. They are then removed,
+* the status is read to discard it, and after a clean frame it
+* must be clear. R3 = 1 when correct; bit 0 = flag was set the
+* first time, bit 1 = flag was still set afterwards.
+*----------------------------------------------------------
+V_5CLR MOV  R11,R9
+       BL   @VADR
+       LI   R1,FIVSAT
+       LI   R2,21
+!      MOVB *R1+,@VDPWD
+       DEC  R2
+       JNE  -!
+       BL   @SPRON
+       BL   @VWAIT
+       BL   @VWAIT
+       MOVB @VDPSTA,@TMP      ; should have the flag
+       BL   @VADR
+       LI   R0,>D000          ; no sprites at all
+       MOVB R0,@VDPWD
+       BL   @VWAIT
+       MOVB @VDPSTA,R0        ; discard
+       BL   @VWAIT
+       BL   @VWAIT
+       CLR  R3
+       MOVB @VDPSTA,R3
+       ANDI R3,>4000
+       SRL  R3,13             ; 2 if still set
+       MOV  @TMP,R0
+       ANDI R0,>4000
+       SRL  R0,14             ; 1 if it was set
+       A    R0,R3
+       MOV  R3,@TMP
+       BL   @SPROFF
+       MOV  @TMP,R3
+       LI   R4,1
+       B    *R9
+
+*----------------------------------------------------------
+* GROM ADDRESS READ RESETS LATCH
+* Writes only one address byte, reads the address back, then
+* sets address >0000 normally. R3 = first GROM byte, >AA00.
+* If it fails: reading the address does not reset the
+* high/low byte sequence of address writes.
+*----------------------------------------------------------
+G_LAT  MOV  R11,R9
+       LI   R0,>1200
+       MOVB R0,@>9C02         ; half an address
+       MOVB @>9802,R0
+       MOVB @>9802,R0         ; read it back
+       CLR  R0
+       CLR  R1
+       BL   @GSET
+       CLR  R5
+       BL   @GRD
+       MOV  R5,R3
+       ANDI R3,>FF00
+       LI   R4,>AA00
+       B    *R9
+
 GTAB
        DATA G0,G_HDR,1000
        DATA G1,G_RD1,50
@@ -2750,7 +2825,11 @@ GTAB
        DATA G11,V_C5,10
        DATA G12,V_C20,10
        DATA G13,V_C31,10
+       DATA GN14,V_5CLR,50
+       DATA GN15,G_LAT,10
        DATA 0
+GN14   TEXT '5TH SPRITE FLAG CLEARS    '
+GN15   TEXT 'GROM LATCH RESETS ON READ '
 G0     TEXT 'GROM 0 STARTS WITH >AA    '
 G1     TEXT 'GROM READ VIA BASE 1      '
 G2     TEXT 'GROM ADDRESS VIA BASE 1   '
@@ -3039,7 +3118,7 @@ MSG_LP STRI ' ('
        EVEN
 MSG_NS STRI 'SKIPPED TESTS ARE NOT SCORED'
        EVEN
-MSG_V1 STRI 'TI-ACID VERSION 0.8'
+MSG_V1 STRI 'TI-ACID VERSION 0.9'
        EVEN
 MSG_V2 STRI 'AI WRANGLING BY WAVEMOTION'
        EVEN
@@ -3049,7 +3128,7 @@ MSG_NA STRI '? COUNTS CORRUPT - NO SCORE'
 *----------------------------------------------------------
 * Number of tests in each category, used to detect damaged counters.
 *----------------------------------------------------------
-EXPT   DATA 40,36,18,14,36,20,22,6
+EXPT   DATA 40,37,18,16,36,21,22,6
        EVEN
 
 ***********************************************************
@@ -3337,6 +3416,11 @@ MXXOP  MOV  R11,R10
        LI   R1,BANK5
        BL   @WDARM
        LI   R0,>0460
+* Same trap as T_XOP: a core using vector >0002 lands at >83C0.
+       MOV  R0,@>83C0         ; B @XTRP2
+       LI   R0,XTRP2
+       MOV  R0,@>83C2
+       LI   R0,>0460
        LI   R1,XH
        LI   R2,SBUF
        LI   R4,2
@@ -3362,8 +3446,12 @@ MXXOP  MOV  R11,R10
        LI   R3,16
        BL   @XCHK
        BL   @WDOFF             ; disarm the watchdog
+       CLR  @>83C2            ; remove the trap
        B    *R9
-XOUT   LI   R6,5              ; hung
+XTRP2  LWPI >8300             ; wrong vector: get our registers back
+       BL   @WDOFF
+XOUT   CLR  @>83C2
+       LI   R6,5              ; hung
        LI   R5,>FFFF
        B    *R9
 XNONE  SETO R6
@@ -3954,6 +4042,57 @@ C_STWP LWPI >83A0
 
 MSG_T6 STRI 'CRU AND CONTROL OPCODES        GOT  EXP'
        EVEN
+*----------------------------------------------------------
+* 9901 TIMER INTERRUPTS
+* Loads a 5 ms timer, enables CRU bit 3 and waits at LIMI 1.
+* R3 = 1 if the interrupt arrived, 0 after about 70 ms.
+* If it fails: the timer counts but never interrupts.
+*
+* The console ISR at >0900 tests bit >20 of >83FD. When set,
+* it takes the cassette timer path at >1404: SBO 3 (which
+* acknowledges the timer), then, if >83E2 is negative, it
+* returns to the address held in >83EC. That is how this test
+* hears about the interrupt. A core that does not clear the
+* interrupt on that SBO 3 will loop here.
+*----------------------------------------------------------
+C_TINT MOV  R11,R9
+       CLR  @>83C4
+       MOV  @>83E2,@TMP       ; save the GPL workspace words
+       MOV  @>83EC,@TMP+2
+       MOV  @>83FC,@TMP+4
+       SOC  @K0020,@>83FC     ; select the timer path
+       SETO @>83E2            ; "return to >83EC"
+       LI   R0,TINOK
+       MOV  R0,@>83EC
+       CLR  R3
+       CLR  R12
+       SBZ  1                 ; no external interrupt
+       SBZ  2                 ; no VDP interrupt
+       LI   R0,>0201          ; clock mode, count >100
+       LDCR R0,15
+       SBZ  0                 ; back to interrupt mode
+       SBO  3                 ; clear old request, enable
+       LI   R2,>2000
+       LIMI 1
+!      DEC  R2
+       JNE  -!
+       JMP  TINEND
+TINOK  LIMI 0
+       INC  R3
+TINEND LIMI 0
+       SBZ  3
+       LI   R0,>0001          ; clock mode, count 0 = stopped
+       LDCR R0,15
+       SBZ  0
+       SBO  1                 ; console defaults
+       SBO  2
+       MOV  @TMP,@>83E2
+       MOV  @TMP+2,@>83EC
+       MOV  @TMP+4,@>83FC
+       LI   R4,1
+       B    *R9
+K0020  DATA >0020
+
 CTAB
        DATA Z0,C_BIT,250
        DATA Z1,C_ST,50
@@ -3975,7 +4114,9 @@ CTAB
        DATA Z17,C_TIM,50
        DATA Z18,C_EXT,10
        DATA Z19,C_STWP,50
+       DATA Z20,C_TINT,50
        DATA 0
+Z20    TEXT '9901 TIMER INTERRUPTS     '
 Z0     TEXT 'SBO SBZ TB ON 9901 PINS   '
 Z1     TEXT 'SBO SBZ KEEP STATUS       '
 Z2     TEXT 'CRU DISPLACEMENT SIGNED   '
@@ -4253,6 +4394,24 @@ E15B   MOV  R11,R3
 
 MSG_T7 STRI 'CPU EDGE CASES                 GOT  EXP'
        EVEN
+*----------------------------------------------------------
+* LIMI 1 TAKES VDP INTERRUPT
+* The VDP interrupt arrives at level 1, so any mask of 1 or
+* more must let it in. R3 = interrupts taken, expected 1.
+* If it fails: the core only accepts the interrupt at LIMI 2.
+*----------------------------------------------------------
+E_LIM1 MOV  R11,R9
+       BL   @HOOKON           ; count interrupts in TMP+4
+       BL   @VWAIT            ; make one pending
+       LIMI 1
+       NOP
+       NOP
+       LIMI 0
+       CLR  @>83C4
+       MOV  @TMP+4,R3
+       LI   R4,1
+       B    *R9
+
 TAB7
        DATA EN0,E_1,50
        DATA EN1,E_2,50
@@ -4269,6 +4428,7 @@ TAB7
        DATA EN12,E_13,50
        DATA EN13,E_14,50
        DATA EN14,E_15,10
+       DATA EN15,E_LIM1,10
        DATA 0
 EN0   TEXT 'MOV *R1+,R1               '
 EN1   TEXT 'MOV R1,*R1+               '
@@ -4285,6 +4445,7 @@ EN11  TEXT 'OVERLAPPING WORKSPACES    '
 EN12  TEXT 'RTWP RESTORES INT MASK    '
 EN13  TEXT 'SWPB ODD ADDRESS          '
 EN14  TEXT 'B *R11+ STEPS R11         '
+EN15  TEXT 'LIMI 1 TAKES VDP INT      '
        EVEN
 
 ***********************************************************

@@ -2,7 +2,7 @@
 
 A 128K cartridge that probes the places where TI-99/4A emulators tend to differ from real hardware in an effort to strengthen the emulation cores.
 
-This TI-ACID program has 206 test areas covering more than 7,500 individual checks. 
+This TI-ACID program has 210 test areas covering more than 7,500 individual checks. 
 
 ## What is tested
 
@@ -54,15 +54,15 @@ Memory expansion, SAMS and the speech synthesizer are optional. Their tests show
 
 Real hardware is the authority, then TI's data manuals, then community hardware research. Agreement between emulators is only a hint.
 
-* The version 0.8 build containing 206 tests passed every test on a real console with real SAMS.
-* The expected values on the timing page have had a first round of updates from real NTSC hardware.
+* The version 0.9 build containing 210 tests passed every test on a real console with real SAMS and Speech Synthesizer.
+* The expected values on the timing page have had a first round of updates from real NTSC hardware. PAL has only been emulated so far.
 * `NO HIT: BOTH OFF LEFT` follows hardware and emulator results. It disagrees with a plain reading of the data manual.
 * The GROM last-2K, fifth-sprite counter, read-ahead buffer and speech expectations rest on community research more than on TI documents.
 * The interpreter used during development shares the author's assumptions and models no interrupts, sprites or speech. It checks the test code, not the hardware.
 
 ## F18A and PICO9918
 
-The GROM/VDP page and the sprite page check for an F18A or PICO9918. If one answers, the fifth-sprite tests (flag and number, and the three number-counter tests) and `NO HIT: HIDDEN 5TH` show `PASS [F18A]` or `FAIL [F18A]`. They are scored like any other test. A board set to draw 32 sprites per line is expected to fail some of them; set to the standard four, they should pass. The tagged lines have no room for got and expected values.
+The GROM/VDP page and the sprite page check for an F18A or PICO9918. If one of those chips answers, the fifth-sprite tests (flag and number, and the three number-counter tests) and `NO HIT: HIDDEN 5TH` show `PASS [F18A]` or `FAIL [F18A]`. They are scored like any other test. A board set to draw 32 sprites per line is expected to fail some of them; set to the standard four, they should pass. The tagged lines have no room for got and expected values.
 
 ## Score
 
@@ -93,8 +93,8 @@ A failed test deducts the number of points shown here. For Page 1, the penalty i
 | `RTWP LOADS STATUS`: anything else wrong | 1000 |
 | `BL SAVES RETURN IN R11`, `BLWP SAVES WP PC ST`, `LIMI 2 TAKES INTERRUPT`, `GROM 0 STARTS WITH >AA` | 1000 |
 | `MOV *R0+,*R0+ SRC ORDER`, `A R0,*R1+ DEST ORDER`, `WORD AT ODD ADDRESS`, `AUTOINC BYTE 1 WORD 2`, `MOVB KEEPS OTHER BYTE`, `LIMI 0 BLOCKS INTERRUPT`, `LIMI SETS STATUS MASK`, `VDP INT FLAG AND CRU BIT`, `SCRATCH READ VIA >8000`, `SCRATCH WRITE VIA >8100`, `SCRATCH MIRROR >8200`, `GROM WRAPS WITHIN 8K`, `GROM ADDR READS AS NEXT`, `ALL 16K VRAM, NO ALIASING`, `VRAM ADDRESS WRAPS 16K`, `VRAM READ AUTOINCREMENT`, `STATUS READ RESETS LATCH`, `DATA READ RESETS LATCH`, `HIT: SPRITES OVERLAP`, `NO HIT: ONLY TOUCHING`, `NO HIT: BLANK PATTERN`, `SBO SBZ TB ON 9901 PINS`, `STCR 1 TO 8 ON KEY ROWS`, `LDCR SENDS LSB FIRST`, `STCR PADS WITH ZEROS`, `REGISTERS ARE MEMORY` | 250 |
-| `DIV OVERFLOW, NO CHANGE`, `SHIFT COUNT FROM R0`, `SHIFT R0=16 MEANS 16`, `SLA SETS OVERFLOW`, `SCRATCHPAD MIRRORS`, `BYTE WRITE TO 32K RAM`, `XOP 2 CONTEXT SWITCH`, `VDP PORT MIRRORS`, `CONSOLE ROM IGNORES WRITE`, `BL *R11 USES OLD R11`, `SAMS PAGES HOLD DATA`, `SAMS ONE PAGE, 2 WINDOWS`, `SAMS PASS MODE IS PAGE 2`, `ALL RAM, ALL 4 MIRRORS`, `GROM READ VIA BASE 1`, `GROM ADDRESS VIA BASE 1`, `CONSOLE GROM ON 16 BASES`, `9901 MASK BLOCKS VDP INT`, `SPRITE HIT RELATCHES`, `FIFTH SPRITE FLAG AND NUM`, `WRITE FILLS READ BUFFER`, `INT OFF: FLAG, NO LINE`, `INT ON WITH FLAG SET`, `HIT: TRANSPARENT SPRITES`, `HIT: EARLY CLOCK IS -32`, `HIT: Y >FF IS TOP LINE`, `NO HIT: AFTER >D0`, `NO HIT: HIDDEN 5TH`, `HIT: MAGNIFIED REACHES`, `HIT: 16X16 REACHES`, `NO HIT: SCREEN BLANKED`, `SPRITE TABLE REG MASKS`, `SPEECH ROM BYTE 0 IS >AA`, `ROM ADDRESS STEPS ON`, `ROM ADDRESS RELOADS`, `IDLE STATUS AFTER RESET`, `SPEAK EXTERNAL TALKS`, `TALK ENDS, FIFO EMPTY`, `CRU DISPLACEMENT SIGNED`, `SBO SBZ KEEP STATUS`, `LDCR STCR 1 TO 6 BITS`, `LDCR ALL 5 MODES`, `STCR ALL 5 MODES`, `LDCR *R+ STEPS 1 OR 2`, `STCR *R+ STEPS 1 OR 2`, `LDCR BYTE AT ODD ADDRESS`, `LDCR BYTE STATUS, PARITY`, `LDCR WORD STATUS`, `STCR STATUS, PARITY`, `9901 TIMER COUNTS DOWN`, `STWP STORES WP`, `MOV *R1+,R1`, `MOV R1,*R1+`, `A *R1+,R1`, `DIV BY ZERO OVERFLOWS`, `OVERLAPPING WORKSPACES`, `RTWP RESTORES INT MASK`, `SWPB ODD ADDRESS` | 50 |
-| `MPY R15 SPILLS PAST WS`, `X OF A JUMP`, `RSET CLEARS INT MASK`, `IDLE WAITS FOR INTERRUPT`, `SAMS REGS HIDE WHEN OFF`, `GROM ADDR VIA BASE 15`, `GROM LAST 2K OR-MIRRORS`, `5S NUMBER STOPS AT >D0 5`, `5S NUMBER STOPS AT >D0 20`, `5S NUMBER COUNTS TO 31`, `REGISTER NUMBER IS 3 BITS`, `NO HIT: BOTH OFF LEFT`, `R12 UNUSED BITS IGNORED`, `9901 REPEATS EVERY 32`, `CKON CKOF LREX HARMLESS`, `RUN JUST-WRITTEN CODE`, `INDEX ADDRESS WRAPS 64K`, `MPY >FFFF BY >FFFF`, `DIV LARGEST QUOTIENT`, `DIV R15 SPILLS PAST WS`, `X OF AN X`, `B *R11+ STEPS R11`, `ODD WP: WRITE A REGISTER`, `ODD WP: READ A REGISTER`, `ODD WP: BLWP`, `ODD WP: RTWP` | 10 |
+| `DIV OVERFLOW, NO CHANGE`, `SHIFT COUNT FROM R0`, `SHIFT R0=16 MEANS 16`, `SLA SETS OVERFLOW`, `SCRATCHPAD MIRRORS`, `BYTE WRITE TO 32K RAM`, `XOP 2 CONTEXT SWITCH`, `VDP PORT MIRRORS`, `CONSOLE ROM IGNORES WRITE`, `BL *R11 USES OLD R11`, `SAMS PAGES HOLD DATA`, `SAMS ONE PAGE, 2 WINDOWS`, `SAMS PASS MODE IS PAGE 2`, `ALL RAM, ALL 4 MIRRORS`, `GROM READ VIA BASE 1`, `GROM ADDRESS VIA BASE 1`, `CONSOLE GROM ON 16 BASES`, `9901 MASK BLOCKS VDP INT`, `SPRITE HIT RELATCHES`, `FIFTH SPRITE FLAG AND NUM`, `WRITE FILLS READ BUFFER`, `INT OFF: FLAG, NO LINE`, `INT ON WITH FLAG SET`, `HIT: TRANSPARENT SPRITES`, `HIT: EARLY CLOCK IS -32`, `HIT: Y >FF IS TOP LINE`, `NO HIT: AFTER >D0`, `NO HIT: HIDDEN 5TH`, `HIT: MAGNIFIED REACHES`, `HIT: 16X16 REACHES`, `NO HIT: SCREEN BLANKED`, `SPRITE TABLE REG MASKS`, `SPEECH ROM BYTE 0 IS >AA`, `ROM ADDRESS STEPS ON`, `ROM ADDRESS RELOADS`, `IDLE STATUS AFTER RESET`, `SPEAK EXTERNAL TALKS`, `TALK ENDS, FIFO EMPTY`, `CRU DISPLACEMENT SIGNED`, `SBO SBZ KEEP STATUS`, `LDCR STCR 1 TO 6 BITS`, `LDCR ALL 5 MODES`, `STCR ALL 5 MODES`, `LDCR *R+ STEPS 1 OR 2`, `STCR *R+ STEPS 1 OR 2`, `LDCR BYTE AT ODD ADDRESS`, `LDCR BYTE STATUS, PARITY`, `LDCR WORD STATUS`, `STCR STATUS, PARITY`, `9901 TIMER COUNTS DOWN`, `STWP STORES WP`, `MOV *R1+,R1`, `MOV R1,*R1+`, `A *R1+,R1`, `DIV BY ZERO OVERFLOWS`, `OVERLAPPING WORKSPACES`, `RTWP RESTORES INT MASK`, `SWPB ODD ADDRESS`, `9901 TIMER INTERRUPTS`, `5TH SPRITE FLAG CLEARS` | 50 |
+| `MPY R15 SPILLS PAST WS`, `X OF A JUMP`, `RSET CLEARS INT MASK`, `IDLE WAITS FOR INTERRUPT`, `SAMS REGS HIDE WHEN OFF`, `GROM ADDR VIA BASE 15`, `GROM LAST 2K OR-MIRRORS`, `5S NUMBER STOPS AT >D0 5`, `5S NUMBER STOPS AT >D0 20`, `5S NUMBER COUNTS TO 31`, `REGISTER NUMBER IS 3 BITS`, `NO HIT: BOTH OFF LEFT`, `R12 UNUSED BITS IGNORED`, `9901 REPEATS EVERY 32`, `CKON CKOF LREX HARMLESS`, `RUN JUST-WRITTEN CODE`, `INDEX ADDRESS WRAPS 64K`, `MPY >FFFF BY >FFFF`, `DIV LARGEST QUOTIENT`, `DIV R15 SPILLS PAST WS`, `X OF AN X`, `B *R11+ STEPS R11`, `ODD WP: WRITE A REGISTER`, `ODD WP: READ A REGISTER`, `ODD WP: BLWP`, `ODD WP: RTWP`, `LIMI 1 TAKES VDP INTERRUPT`, `GROM LATCH RESETS ON READ` | 10 |
 
 ### Timing-test penalties
 
@@ -222,6 +222,8 @@ Expected values come from `gen_expected.py`, which follows the data manual. They
 | `5S NUMBER STOPS AT >D0 5` | With no fifth sprite, the status number stops at the >D0 terminator (entry 5). | The number field does not act as a counter. |
 | `5S NUMBER STOPS AT >D0 20` | Same with the terminator at entry 20. | The number field does not act as a counter. |
 | `5S NUMBER COUNTS TO 31` | With no terminator the number reaches 31. | The number field does not act as a counter. |
+| `5TH SPRITE FLAG CLEARS` | The fifth sprite flag stays clear once no line has five sprites. | Flag never set, or latched permanently. |
+| `GROM LATCH RESETS ON READ` | Reading the GROM address resets the high/low order of address writes. | A half-written address shifts the next one. |
 
 ### Page 5: addressing modes
 Two-operand instructions (`SZC SZCB S SB C CB A AB MOV MOVB SOC SOCB`) run all 25 source/destination mode pairs, plus `*R1+,*R1+`, and byte forms add an odd-address case. One-operand instructions run 5 modes; `COC CZC XOR MPY DIV` and `X` run 5 source modes; shifts run counts 1-15. Each case runs twice with different starting flags and compares a signature of R1, R2, R3, both data buffers and the status bits. Use the reported opcode word to find the instruction and modes.
@@ -249,6 +251,7 @@ Two-operand instructions (`SZC SZCB S SB C CB A AB MOV MOVB SOC SOCB`) run all 2
 | `9901 TIMER COUNTS DOWN` | The 9901 clock mode decrementer counts down. | Timer missing or frozen. |
 | `CKON CKOF LREX HARMLESS` | CKON, CKOF and LREX change no registers or status. | External instructions have side effects or are illegal. |
 | `STWP STORES WP` | STWP returns the workspace pointer. | STWP wrong. |
+| `9901 TIMER INTERRUPTS` | An expired 9901 timer raises an interrupt once CRU bit 3 is set. | Timer counts but never interrupts. |
 
 ### Page 7: CPU edge cases
 | Test on screen | What it does | A FAIL usually means |
@@ -268,6 +271,7 @@ Two-operand instructions (`SZC SZCB S SB C CB A AB MOV MOVB SOC SOCB`) run all 2
 | `RTWP RESTORES INT MASK` | RTWP restores the interrupt mask from R15. | Mask not restored. |
 | `SWPB ODD ADDRESS` | SWPB on an odd address swaps the containing word. | Address not masked. |
 | `B *R11+ STEPS R11` | B *R11+ branches and steps R11. | Autoincrement skipped on branch. |
+| `LIMI 1 TAKES VDP INTERRUPT` | The level 1 VDP interrupt is accepted with a mask of 1. | Only LIMI 2 lets it in. |
 
 ### Page 8: VDP memory and registers
 | Test on screen | What it does | A FAIL usually means |
