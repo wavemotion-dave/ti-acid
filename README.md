@@ -52,7 +52,7 @@ Memory expansion, SAMS and the speech synthesizer are optional. Their tests show
 
 Real hardware is the authority, then TI's data manuals, then community hardware research. Agreement between emulators is only a hint.
 
-* A beta build containing 204 tests passed every test on a real console with real SAMS except one VDP TEXT/SPRITE test, since removed because real chips behave unpredictably there.
+* The version 0.8 build containing 206 tests passed every test on a real console with real SAMS.
 * The expected values on the timing page have had a first round of updates from real NTSC hardware.
 * `NO HIT: BOTH OFF LEFT` follows hardware and emulator results. It disagrees with a plain reading of the data manual.
 * The GROM last-2K, fifth-sprite counter, read-ahead buffer and speech expectations rest on community research more than on TI documents.
@@ -309,6 +309,6 @@ Visual output (modes, colors, bitmap masks), sound, disk and other peripherals, 
 
 ## Credits
 
-The original 'cputest' opcode tester was written from scratch in assembly by PeteE and has been extended with the help of Claude.AI in 2026 by wavemotion-dave
+The original 'cputest' opcode tester was written from scratch in assembly by PeteE and has been massively extended with the help of Claude.AI in 2026 by wavemotion-dave
 
 TI-ACID VERSION 0.8. AI wrangling by Wavemotion. Copyright 2026.
