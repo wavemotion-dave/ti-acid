@@ -5242,13 +5242,25 @@ SUITEB MOV  R11,@RUNRET
 * NOTES:
 * WP bit 15 does not exist on the chip. Emulators that keep WP as a
 * byte offset must mask it with >FFFE on LWPI, BLWP, RTWP and XOP.
+*
+* SAFETY: every step goes back to WP >8300 with an immediate LWPI
+* before it uses a register, branches back or returns. A core that
+* does not mask WP therefore gets a FAIL instead of running away.
+* STWP must return an even value: that exposes a core which keeps
+* the odd bit even though its register accesses happen to work.
 *----------------------------------------------------------
 O_1    CLR  @>83A0
+       CLR  @>83A2
        LWPI >83A1
        LI   R0,>1234          ; must land at >83A0
-       LWPI >8300
+       STWP R1                ; must read back as >83A0
+       LWPI >8300             ; safe: does not depend on WP
        MOV  @>83A0,R3
        LI   R4,>1234
+       C    R3,R4
+       JNE  OCHK
+       MOV  @>83A2,R3         ; the STWP result
+       LI   R4,>83A0
        JMP  OCHK
 
 *----------------------------------------------------------
@@ -5275,16 +5287,15 @@ O_2    MOV  @ODDF,R0
 *----------------------------------------------------------
 O_3    MOV  @ODDF,R0
        JNE  OSKIP
-       MOV  R11,@TMP
-       CLR  @>83A4
+       CLR  @>83A0
        CLR  @>83BA
        BLWP @ODDVEC           ; new WP >83A1
-       MOV  @TMP,R11
+BWBACK MOV  @>83A0,R3         ; WP seen by STWP
+       LI   R4,>83A0
+       C    R3,R4
+       JNE  OCHK
        MOV  @>83BA,R3         ; its R13 = our WP
        LI   R4,>8300
-       C    @>83A4,@K1234     ; and its R2 landed evenly
-       JEQ  OCHK
-       CLR  R3
        JMP  OCHK
 
 *----------------------------------------------------------
@@ -5294,24 +5305,25 @@ O_3    MOV  @ODDF,R0
 *----------------------------------------------------------
 O_4    MOV  @ODDF,R0
        JNE  OSKIP
-       MOV  R11,@TMP
-       LI   R5,>CAFE
-       BLWP @EVNVEC           ; returns through an odd WP
-       MOV  @TMP,R11
-       MOV  R5,R3
-       LI   R4,>CAFE
+       CLR  @>83A0
+       LI   R13,>83A1         ; RTWP to an odd workspace
+       LI   R14,RTBACK
+       CLR  R15               ; status 0, interrupts off
+       RTWP
+RTBACK STWP R0                ; must be >83A0
+       LWPI >8300             ; even again, whatever happened
+       MOV  @>83A0,R3
+       LI   R4,>83A0
 OCHK   C    R3,R4
        JEQ  !
        SETO @ODDF
 !      RT
 OSKIP  B    @SKIP
-K1234  DATA >1234
 ODDVEC DATA >83A1,ODDSUB
-ODDSUB LI   R2,>1234
-       RTWP
-EVNVEC DATA >83A0,EVNSUB
-EVNSUB ORI  R13,1
-       RTWP
+* No RTWP here: a core that did not mask WP could not get home.
+ODDSUB STWP R0
+       LWPI >8300
+       B    @BWBACK
 
 MSG_TB STRI 'DANGER: ODD WORKSPACE          GOT  EXP'
        EVEN
