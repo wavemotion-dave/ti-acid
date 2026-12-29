@@ -2,6 +2,8 @@
 
 A 128K cartridge that probes the places where TI-99/4A emulators tend to differ from real hardware in an effort to strengthen the emulation cores.
 
+This TI-ACID program has 206 test areas covering more than 7,500 individual checks. 
+
 ## What is tested
 
 | Page | Area | Highlights |
@@ -139,6 +141,15 @@ The `OK`/`HI`/`LO` status describes timing accuracy, not whether the emulator is
 ## 9901 timing page
 
 Page 11 shows the raw measurements against the expected values above. One tick is 64 CPU clocks. Each row times 2000 passes of a `DEC`/`JNE` loop around one instruction, twice; `ONE VIDEO FRAME` is interrupt to interrupt. The page is scored (see Timing-test penalties). Please report the whole screen, with the console type (50 or 60 Hz) and any expansion hardware.
+
+TMS9900 *DIV* timing tends to be the area in which emulators don't meet the expectations of TI-ACID.
+
+Overflow (divisor is less than or equal to the high word of the dividend): 16 clocks. OV is set and the registers are left unchanged.
+Normal divide: 92 clocks, plus 2 for every 0 bit in the 16-bit quotient. That's the same as 124 - 2 × (number of 1 bits).
+
+So the range is 92 clocks (quotient >FFFF) to 124 (quotient 0), and only the quotient affects it. A quotient of 3 has fourteen 0 bits, so it takes 120 clocks.
+
+The exact 2-clocks-per-0-bit rule comes from our acid test readings on a real console at quotients 0, 3 and >FFFF, all of which fit the theory.
 
 ## Test reference
 
@@ -313,8 +324,10 @@ See [9901 timing page](#9901-timing-page) and [Timing-test penalties](#timing-te
 
 Visual output (modes, colors, bitmap masks), sound, disk and other peripherals, cartridge GROMs that differ per base, and SAMS pages beyond the first few (size detection).
 
-## Credits
+## Credits and Copyright
 
-The original 'cputest' opcode tester was written from scratch in assembly by PeteE and has been massively extended with the help of Claude.AI in 2026 by wavemotion-dave
+The original 'cputest' opcode tester was written from scratch in assembly by PeteE and has been massively extended with the help of Claude.AI in 2026 by wavemotion-dave with innumerable help from the TI99/4a community at AtariAge.
 
-TI-ACID VERSION 0.8. AI wrangling by Wavemotion. Copyright 2026.
+TI-ACID is Copyright 2026 by Dave Bernazzani.
+
+You are free to use this test suite however you wish provided wavemotion-dave and PeteE are thanked profusely.
