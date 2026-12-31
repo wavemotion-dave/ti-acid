@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Compute page 1's expected results from the TMS9900 Data Manual rules.
 
-No emulator capture is used.  Writes expected.dat: for each opcode in FUNCS
-order, for each op1, for each op2: the R1 result word, then the flags word
-(high byte = ST after a run preset to EQ only, low byte = ST after a run
+The original cputest from PeteE used a capture from Classic99 as the reference.
+
+For TI-ACID, no emulator capture is used.  Writes expected.dat: for each opcode
+in FUNCS order, for each op1, for each op2: the R1 result word, then the flags
+word (high byte = ST after a run preset to EQ only, low byte = ST after a run
 preset to L> A> C OV OP).  If 99test3b.dat is present, differences from it
 are listed for investigation; it is never used to build the ROM.
 """

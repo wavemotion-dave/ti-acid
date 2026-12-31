@@ -18,7 +18,7 @@ This TI-ACID program has 210 test areas covering more than 7,500 individual chec
 | 8 | VDP memory and registers | All 16K VRAM, address latch, read-ahead, interrupt enable |
 | 9 | Sprites | Collision rules |
 | 10 | Speech | ROM read, status, Speak External |
-| 11 | 9901 timing | 14 rows: instruction and memory loops, plus one video frame |
+| 11 | 9901 timing | 15 rows: instruction and memory loops, plus one video frame |
 | 12 | Odd workspace pointer | Staged, run last because it can crash a CPU core |
 | last | Summary | PASS/FAIL/SKIP per category and a score |
 
@@ -98,11 +98,10 @@ A failed test deducts the number of points shown here. For Page 1, the penalty i
 
 ### Timing-test penalties
 
-The timing page is a scored compliance suite, not just an informational benchmark. It contains **14 timing rows**: 12 instruction/memory timing tests, `LOOP ONLY, CART`, and `ONE VIDEO FRAME`. Each row is run twice. The timing summary counts a row as:
+The timing page is a scored compliance suite, not just an informational benchmark. It contains **15 timing rows**: 13 instruction/memory timing tests, `LOOP ONLY, CART`, and `ONE VIDEO FRAME`. Each row is run twice. The timing summary counts a row as:
 
 - **PASS** when both readings are within that row's tolerance of the expected value (`OK`).
 - **FAIL** when either reading is outside tolerance (`HI` or `LO`). A row can contribute only one pass or one fail, even if both runs are outside tolerance.
-- **SKIP** when a timing row is explicitly skipped. The current timing suite does not define optional timing skips, so its normal summary has zero skips.
 
 For scoring, the code uses the **worse of the two readings** (the one furthest from expected). It calculates the absolute difference from expected, then subtracts the row's allowed tolerance. Only the amount beyond tolerance is penalized:
 
@@ -131,6 +130,7 @@ Current expected values and tolerances are:
 | VDP DATA WRITE | 1564 | ±2 |
 | VDP DATA READ | 1439 | ±2 |
 | GROM DATA READ | 2097 | ±2 |
+| SN76489 WRITE | 1439 | ±2 |
 | LOOP ONLY, CART | 877 | ±2 |
 | ONE VIDEO FRAME | 781 (NTSC) or 933 (PAL) | ±2 |
 

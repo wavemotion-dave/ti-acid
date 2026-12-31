@@ -35,3 +35,4 @@ with tempfile.TemporaryDirectory() as tmp:
 banks += [banks[0]] * (NBANKS - len(banks))
 open(os.path.join(here, "TI-ACID8.bin"), "wb").write(b"".join(banks))
 print("wrote TI-ACID8.bin")
+# The RPK file needs to be manually packed

@@ -44,7 +44,7 @@
 * See README.md for what each failure means.
 *
 *
-* Build: python3 build.py   (needs xas99.py; runs gen_expected.py first)
+* Build: python3 build.py ~/path-to-tools/xdt99/  (needs xas99.py; runs gen_expected.py first)
 
 VDPWD  EQU  >8C00             ; VDP write data
 VDPWA  EQU  >8C02             ; VDP set read/write address
@@ -1053,7 +1053,7 @@ VDPINIT MOV R11,R5
        BL   @VREG              ; write VDP register
        LI   R0,>87F4
        BL   @VREG              ; write VDP register
-       CLR  R0                ; font at >0900 (from space)
+       CLR  R0                 ; font at >0900 (from space)
        MOVB R0,@VDPWA
        LI   R0,>4900
        MOVB R0,@VDPWA
@@ -1174,14 +1174,14 @@ F_END
 SUITE1 MOV  R11,@RUNRET
        LI   R0,VTAL+6
        MOV  R0,@CATP
-       CLR  @>83C4            ; no stray user interrupt hook
+       CLR  @>83C4             ; no stray user interrupt hook
        CLR  @>83C2             ; all console ISR features on
        BL   @CLS               ; clear the screen
        CLR  R0
        LI   R9,MSG_T2
        BL   @PRMSG             ; print the string at R9
        LI   R7,TABLE
-       LI   R8,80             ; blank line under the title
+       LI   R8,80              ; blank line under the title
        B    @NEXT              ; run this page's test table
 * ---- addressing order ----
 
@@ -1201,7 +1201,7 @@ SUITE1 MOV  R11,@RUNRET
 * what it should be.
 *----------------------------------------------------------
 T_TS   LI   R0,>8300
-       MOV  *R0+,*R0+         ; R1 gets >8302, R0 ends >8304
+       MOV  *R0+,*R0+          ; R1 gets >8302, R0 ends >8304
        MOV  R1,R3
        LI   R4,>8302
        C    R1,R4              ; first check the loaded value
@@ -1260,7 +1260,7 @@ BLSUB  MOV  R11,R3
 * checks R13 = old WP, R14 = return address, and that the interrupt
 * mask saved in R15 is 0. R3 = 1 only if all three were right.
 *----------------------------------------------------------
-T_BLWP BLWP @VEC               ; context switch through the vector
+T_BLWP BLWP @VEC              ; context switch through the vector
 BWHERE MOV  @TMP,R3           ; 1 = all three were right
        LI   R4,1
        RT
@@ -1289,8 +1289,8 @@ SUB    CLR  @TMP
 * mask. Many other tests (the jump test and the addressing matrix)
 * rely on RTWP to force a status value, so fix this first if it fails.
 *----------------------------------------------------------
-T_RTWP LI   R13,>8300          ; WP to return to (same as now)
-       LI   R14,RT1            ; PC to return to
+T_RTWP LI   R13,>8300         ; WP to return to (same as now)
+       LI   R14,RT1           ; PC to return to
        LI   R15,>FC00         ; L> A> EQ C OV OP
        RTWP
 RT1    STST R3
@@ -1367,7 +1367,7 @@ JNXT   AI   R6,>0400
        MOV  R0,R0
        JEQ  JDONE
        CLR  R1                ; add up the penalties
-       LI   R2,1               ; R2 walks one bit per jump
+       LI   R2,1              ; R2 walks one bit per jump
        LI   R10,JWGT
 JSUM   COC  R2,R0             ; was this jump ever wrong?
        JNE  !
@@ -1453,7 +1453,7 @@ JEXP
 T_DIV  LI   R1,5              ; divisor <= high word: overflow
        LI   R2,5
        LI   R3,>1234
-       DIV  R1,R2              ; must overflow
+       DIV  R1,R2             ; must overflow
        JNO  !
        CI   R2,5
        JNE  !
@@ -1479,7 +1479,7 @@ T_DIV  LI   R1,5              ; divisor <= high word: overflow
 T_MPY  CLR  @>8320
        LI   R15,>1234
        LI   R1,>0100          ; product >00123400
-       MPY  R1,R15             ; product high in R15, low after it
+       MPY  R1,R15            ; product high in R15, low after it
        MOV  @>8320,R3         ; low word lands after R15
        CI   R15,>0012
        JNE  !
@@ -1620,7 +1620,7 @@ T_MIRR LI   R0,>BEEF
 *----------------------------------------------------------
 T_32K  LI   R0,>A5A5
        MOV  R0,@>2000
-       C    @>2000,R0          ; did the write stick?
+       C    @>2000,R0         ; did the write stick?
        JNE  !                 ; no memory expansion
        LI   R0,>5A00
        MOVB R0,@>2001
@@ -1643,7 +1643,7 @@ T_32K  LI   R0,>A5A5
 T_LIMI MOVB @VDPSTA,R0        ; nothing pending yet
        LIMI 5
        STST R3
-       LIMI 0                  ; interrupts off
+       LIMI 0                 ; interrupts off
        ANDI R3,>000F
        LI   R4,5
        RT
@@ -1685,7 +1685,7 @@ T_XOP  MOV  @>0048,R0         ; XOP 2 vector in console ROM
        LI   R0,XTRAP
        MOV  R0,@>83C2
        LI   R0,>0460
-       XOP  @TMP,2             ; source address is TMP
+       XOP  @TMP,2            ; source address is TMP
 XBACK  BL   @WDOFF
        CLR  @>83C2            ; remove the trap
        MOV  @TMP+4,@>83C0
@@ -1727,9 +1727,9 @@ XOPH   STST R0
 * which step broke.
 *----------------------------------------------------------
 T_VINT MOV  R11,R9
-       BL   @VWAIT             ; wait for the VDP interrupt line
+       BL   @VWAIT            ; wait for the VDP interrupt line
        LI   R4,3
-       MOVB @VDPSTA,R0         ; read VDP status (clears flags)
+       MOVB @VDPSTA,R0        ; read VDP status (clears flags)
        JLT  !                 ; flag bit is the sign bit
        B    *R9
 !      INC  R3
@@ -1751,7 +1751,7 @@ T_VINT MOV  R11,R9
 *----------------------------------------------------------
 T_MASK MOV  R11,R9
        BL   @HOOKON            ; count interrupts in TMP+4
-       BL   @VWAIT            ; pending, but mask is 0
+       BL   @VWAIT             ; pending, but mask is 0
        CLR  @>83C4             ; no user interrupt hook
        MOV  @TMP+4,R3
        CLR  R4
@@ -1778,7 +1778,7 @@ T_TAKE MOV  R11,R9
        NOP
        LIMI 0                  ; and close again
        CLR  @>83C4             ; no user interrupt hook
-       MOV  @TMP+4,R3         ; exactly one interrupt
+       MOV  @TMP+4,R3          ; exactly one interrupt
        LI   R4,1
        B    *R9
 
@@ -1851,7 +1851,7 @@ SUITE2 MOV  R11,@RUNRET
        LI   R9,MSG_T3
        BL   @PRMSG             ; print the string at R9
        LI   R7,QTAB
-       LI   R8,80             ; blank line under the title
+       LI   R8,80              ; blank line under the title
        B    @NEXT              ; run this page's test table
 
 
@@ -2006,17 +2006,17 @@ Q_RSET MOVB @VDPSTA,R0
 * IDLE ends only on an interrupt that the current mask allows.
 *----------------------------------------------------------
 Q_IDLE MOV  R11,R9
-       BL   @HOOKON            ; count interrupts in TMP+4
+       BL   @HOOKON           ; count interrupts in TMP+4
        CLR  R12
        SBZ  0
        SBO  2
        BL   @VWAIT            ; sit right at a vertical interrupt
        MOVB @VDPSTA,R0        ; next interrupt is a full frame away
        LIMI 2
-       IDLE                    ; sleep until the next frame interrupt
+       IDLE                   ; sleep until the next frame interrupt
        MOV  @TMP+4,R3         ; must already have been taken
-       LIMI 0                  ; interrupts off
-       CLR  @>83C4             ; no user interrupt hook
+       LIMI 0                 ; interrupts off
+       CLR  @>83C4            ; no user interrupt hook
        LI   R4,1
        B    *R9
 
@@ -2062,7 +2062,7 @@ SAMSOF SBO  0                 ; restore >2000/>3000, mapper off
        LI   R0,>0300
        MOV  R0,@>4006
        SBZ  0
-       SBZ  1                  ; mapping off
+       SBZ  1                 ; mapping off
        CLR  R12
        RT
 
@@ -2111,7 +2111,7 @@ Q_SAMS MOV  R11,R9
 * visible through the other immediately.
 *----------------------------------------------------------
 Q_ALIAS MOV  R11,R9
-       BL   @NEEDS             ; SKIP if no SAMS
+       BL   @NEEDS            ; SKIP if no SAMS
        SBO  0
        LI   R0,>1000
        MOV  R0,@>4006         ; page 16 at >3000 too
@@ -2131,7 +2131,7 @@ Q_ALIAS MOV  R11,R9
 * >2000 shows page 2.
 *----------------------------------------------------------
 Q_PASS MOV  R11,R9
-       BL   @NEEDS             ; SKIP if no SAMS
+       BL   @NEEDS            ; SKIP if no SAMS
        SBO  0
        LI   R0,>0200
        MOV  R0,@>4004
@@ -2152,7 +2152,7 @@ Q_PASS MOV  R11,R9
 * must not change the mapping.
 *----------------------------------------------------------
 Q_HIDE MOV  R11,R9
-       BL   @NEEDS             ; SKIP if no SAMS
+       BL   @NEEDS            ; SKIP if no SAMS
        LI   R0,>1100          ; registers hidden: no effect
        MOV  R0,@>4004
        MOV  @>2000,R3
@@ -2281,7 +2281,7 @@ SUITE3 MOV  R11,@RUNRET
        LI   R9,MSG_T4
        BL   @PRMSG             ; print the string at R9
        LI   R7,GTAB
-       LI   R8,80             ; blank line under the title
+       LI   R8,80              ; blank line under the title
        B    @NEXT              ; run this page's test table
 
 * Set GROM address R0 using base offset R1 (0,4,...60)
@@ -2361,7 +2361,7 @@ G_RD1  MOV  R11,R9
 G_WR1  MOV  R11,R9
        BL   @GREF
        LI   R0,>0100          ; park the counter elsewhere
-       BL   @GSET              ; set GROM address
+       BL   @GSET             ; set GROM address
        CLR  R0
        LI   R1,4
        BL   @GSET             ; set via base 1
@@ -2385,13 +2385,13 @@ G_ALL  MOV  R11,R9            ; GROMs 0-2 on 16 bases: 48 matches
        CLR  R6                ; GROM address
 GA1    MOV  R6,R0
        CLR  R1
-       BL   @GSET              ; set GROM address
+       BL   @GSET             ; set GROM address
        BL   @GRD
        MOV  R5,R4             ; reference, base 0
        CLR  R2
 GA2    MOV  R2,R1
        MOV  R6,R0
-       BL   @GSET              ; set GROM address
+       BL   @GSET             ; set GROM address
        BL   @GRD
        C    R5,R4
        JNE  !
@@ -2426,14 +2426,14 @@ OR1    CLR  R2                ; offset
 OR2    MOV  R6,R0
        A    R2,R0
        AI   R0,>0800
-       BL   @GSET              ; set GROM address
+       BL   @GSET             ; set GROM address
        MOVB @>9800,R4
        AI   R0,>0800
-       BL   @GSET              ; set GROM address
+       BL   @GSET             ; set GROM address
        MOVB @>9800,R5
        SOCB R5,R4
        AI   R0,>0800
-       BL   @GSET              ; set GROM address
+       BL   @GSET             ; set GROM address
        MOVB @>9800,R5
        CB   R5,R4
        JNE  !
@@ -2460,7 +2460,7 @@ OR2    MOV  R6,R0
 G_ADR  MOV  R11,R9
        LI   R0,>0100
        CLR  R1
-       BL   @GSET              ; set GROM address
+       BL   @GSET             ; set GROM address
        MOVB @>9802,R3
        MOVB @>9802,@>8307     ; R3 low byte
        LI   R4,>0101
@@ -2495,7 +2495,7 @@ G_ADR15 MOV R11,R9
 G_WRAP MOV  R11,R9
        LI   R0,>1FFF
        CLR  R1
-       BL   @GSET              ; set GROM address
+       BL   @GSET             ; set GROM address
        BL   @GRD              ; >1FFF then >0000
        MOV  R5,R3
        SLA  R3,8
@@ -2514,7 +2514,7 @@ G_WRAP MOV  R11,R9
 *----------------------------------------------------------
 G_9901 LIMI 0
        MOV  R11,R9
-       BL   @HOOKON            ; count interrupts in TMP+4
+       BL   @HOOKON           ; count interrupts in TMP+4
        BL   @VWAIT            ; VDP interrupt pending
        SBZ  2                 ; mask VDP interrupt at the 9901
 
@@ -2526,9 +2526,9 @@ G_9901 LIMI 0
        LIMI 2
        NOP
        NOP
-       LIMI 0                  ; interrupts off
+       LIMI 0                 ; interrupts off
        SBO  2                 ; restore VDP interrupt enable
-       CLR  @>83C4             ; no user interrupt hook
+       CLR  @>83C4            ; no user interrupt hook
        MOVB @VDPSTA,R0        ; clear pending VDP status
        MOV  @TMP+4,R3         ; handler must not have run
        CLR  R4
@@ -2560,11 +2560,11 @@ SPRON  MOV  R11,R10
        DEC  R1
        JNE  -!
        LI   R0,>8520
-       BL   @VREG              ; write VDP register
+       BL   @VREG             ; write VDP register
        LI   R0,>8603
-       BL   @VREG              ; write VDP register
+       BL   @VREG             ; write VDP register
        LI   R0,>81E0          ; display and interrupt on
-       BL   @VREG              ; write VDP register
+       BL   @VREG             ; write VDP register
        B    *R10
 
 *----------------------------------------------------------
@@ -2572,7 +2572,7 @@ SPRON  MOV  R11,R10
 *----------------------------------------------------------
 SPROFF MOV  R11,R10
        LI   R0,>81F0          ; back to text mode
-       BL   @VREG              ; write VDP register
+       BL   @VREG             ; write VDP register
        B    *R10
 * Wait for the frame flag. R0 = the status that had it.
 
@@ -2719,7 +2719,7 @@ VC1    MOV  R6,R0
 * Reading status clears the 5S flag, so it must not be polled
 * during the frame: watch the interrupt line at the 9901 instead.
 VSTAT  BL   @SPRON
-       BL   @VWAIT             ; wait for the VDP interrupt line
+       BL   @VWAIT            ; wait for the VDP interrupt line
        BL   @VWAIT            ; one whole frame with no reads
        CLR  R3
        MOVB @VDPSTA,R3        ; the only read
@@ -2744,8 +2744,8 @@ F18TG3 MOV  @CATP,R1          ; scored as usual, tagged [F18A]
 !      BL   @BUMP
        MOV  R8,R0
        AI   R0,26
-       BL   @PRMSG             ; print the string at R9
-       B    @ADV             ; no room for got/expected
+       BL   @PRMSG            ; print the string at R9
+       B    @ADV              ; no room for got/expected
 
 MSG_T4 STRI 'GROM, VDP AND INTERRUPTS       GOT  EXP'
        EVEN
@@ -2861,9 +2861,9 @@ F18C3  MOV  R11,R10
        LI   R0,>B91C
        BL   @VREG              ; write VDP register
        BL   @VREG              ; write VDP register
-       LI   R0,>8F01          ; read status register 1
+       LI   R0,>8F01           ; read status register 1
        BL   @VREG              ; write VDP register
-       MOVB @VDPSTA,R0        ; first read clears stock flags
+       MOVB @VDPSTA,R0         ; first read clears stock flags
        MOVB @VDPSTA,R0         ; read VDP status (clears flags)
        ANDI R0,>E000
        CI   R0,>E000
@@ -2871,7 +2871,7 @@ F18C3  MOV  R11,R10
        SETO @F18FLG
 F18RS3 LI   R0,>8F00
        BL   @VREG              ; write VDP register
-       LI   R0,>B280          ; F18A reset, which also locks it
+       LI   R0,>B280           ; F18A reset, which also locks it
        BL   @VREG              ; write VDP register
        LI   R0,>8000
        BL   @VREG              ; write VDP register
@@ -2917,13 +2917,13 @@ SUMM   MOV  R11,R14
        MOVB @VDPRD,@LOSSV
        MOVB @VDPRD,@LOSSV+1
        CLR  @BADF
-       BL   @CLS               ; clear the screen
+       BL   @CLS              ; clear the screen
        LI   R0,1*40+11
        LI   R9,MSG_S1
-       BL   @PRMSG             ; print the string at R9
+       BL   @PRMSG            ; print the string at R9
        LI   R0,4*40
        LI   R9,MSG_S2
-       BL   @PRMSG             ; print the string at R9
+       BL   @PRMSG            ; print the string at R9
        CLR  R5                ; total pass
        CLR  R6                ; total fail
        CLR  R8                ; total skip
@@ -2933,7 +2933,7 @@ SUMM   MOV  R11,R14
        LI   R13,TALLY
 SLINE  MOV  R15,R0
        MOV  *R12+,R9
-       BL   @PRMSG             ; print the string at R9
+       BL   @PRMSG            ; print the string at R9
        A    *R13,R5
        A    @2(R13),R6
        A    @4(R13),R8
@@ -2956,7 +2956,7 @@ SLINE  MOV  R15,R0
        JNE  SLINE
 
 * Add timing-test results into the grand totals before printing TOTAL.
-       LI   R0,14              ; 12 instruction tests + CART + video frame
+       LI   R0,15              ; 13 instruction tests + CART + video frame
        S    @TMCOUNT,R0
        MOV  R0,@TMFAIL
        CLR  @TMSKIP
@@ -2967,7 +2967,7 @@ SLINE  MOV  R15,R0
        AI   R15,40            ; totals line
        MOV  R15,R0
        LI   R9,MSG_TOT
-       BL   @PRMSG             ; print the string at R9
+       BL   @PRMSG            ; print the string at R9
        MOV  R5,@TALLY
        MOV  R6,@TALLY+2
        MOV  R8,@TALLY+4
@@ -2976,12 +2976,12 @@ SLINE  MOV  R15,R0
 
        LI   R0,18*40+2
        LI   R9,MSG_SC
-       BL   @PRMSG             ; print the string at R9
+       BL   @PRMSG            ; print the string at R9
        MOV  @BADF,R0          ; bad counters: no score
        JEQ  !
        LI   R9,MSG_NA
        LI   R0,18*40+6
-       BL   @PRMSG             ; print the string at R9
+       BL   @PRMSG            ; print the string at R9
        B    @FOOT
 !      LI   R0,9900           ; score = 9900 - points lost
        C    @LOSSV,R0
@@ -2993,7 +2993,7 @@ SHSC   MOV  R0,R5             ; keep the score (PRNUM trashes R0-R4)
        BL   @PRNUM
        LI   R0,18*40+22
        LI   R9,MSG_OF
-       BL   @PRMSG             ; print the string at R9
+       BL   @PRMSG            ; print the string at R9
        CLR  R1                ; percentage = score / 99, rounded down
        MOV  R5,R2             ; so 100% means a full 9900
        LI   R0,99
@@ -3027,7 +3027,7 @@ PCEND  LI   R0,>2500          ; '%'
        MOVB R0,@VDPWD
        LI   R0,14*40
        LI   R9,MSG_TMP
-       BL   @PRMSG             ; print the string at R9
+       BL   @PRMSG            ; print the string at R9
        LI   R13,TMCOUNT       ; pass, fail, skip columns
        LI   R15,14*40
        BL   @ROW3
@@ -3040,7 +3040,32 @@ FOOT   LI   R0,22*40+10
        LI   R0,23*40+7
        LI   R9,MSG_V2
        BL   @PRMSG             ; print the string at R9
-       B    *R14
+
+* Leave the summary screen displayed until FCTN + '=' (QUIT).
+* Column 0 has FCTN on row bit 4 and '=' on row bit 0.
+* STCR with an 8-bit count places the row bits in the high byte.
+SUMWAIT
+       CLR  R12
+       SBO  0                 ; select 9901 I/O mode
+       SBZ  15                ; all I/O pins back to inputs
+       SBZ  0                 ; keyboard scan mode
+       LI   R12,>0006
+       CLR  R1
+       LDCR R1,12             ; keyboard interrupt masks off
+       CLR  R12
+       SBO  21                ; release alpha lock line
+SUMLOOP
+       LI   R12,>0024         ; select keyboard column 0
+       CLR  R1
+       LDCR R1,3
+       LI   R12,>0006         ; read keyboard rows
+       SETO R2
+       STCR R2,8
+       ANDI R2,>1100          ; FCTN (bit 4) + '=' (bit 0)
+       JEQ  SUMQUIT           ; both keys are pressed (active low)
+       JMP  SUMLOOP
+SUMQUIT
+       BLWP @>0000            ; console cold-start vector -> master title screen
 
 * Print pass, fail, skip from (R13) at column 24 of row R15
 ROW3   MOV  R11,@RUNRET
@@ -3118,7 +3143,7 @@ MSG_LP STRI ' ('
        EVEN
 MSG_NS STRI 'SKIPPED TESTS ARE NOT SCORED'
        EVEN
-MSG_V1 STRI 'TI-ACID VERSION 0.9'
+MSG_V1 STRI 'TI-ACID VERSION 1.0'
        EVEN
 MSG_V2 STRI 'AI WRANGLING BY WAVEMOTION'
        EVEN
@@ -3445,7 +3470,7 @@ MXXOP  MOV  R11,R10
        XOP  @SBUF-2(R4),2
        LI   R3,16
        BL   @XCHK
-       BL   @WDOFF             ; disarm the watchdog
+       BL   @WDOFF            ; disarm the watchdog
        CLR  @>83C2            ; remove the trap
        B    *R9
 XTRP2  LWPI >8300             ; wrong vector: get our registers back
@@ -3485,7 +3510,7 @@ SUITE6 MOV  R11,@RUNRET
        LI   R0,VTAL+30
        MOV  R0,@CATP
        CLR  R12
-       SBZ  0                 ; 9901 I/O mode
+       SBZ  0                  ; 9901 I/O mode
        BL   @CLS               ; clear the screen
        CLR  R0
        LI   R9,MSG_T6
@@ -4572,7 +4597,7 @@ W_2    MOV  R11,R9
        CLR  R0
        BL   @VSETR
        MOVB @VRADR,R6         ; save screen byte 0
-       LI   R0,>3FFF           ; last VRAM byte
+       LI   R0,>3FFF          ; last VRAM byte
        BL   @VSETW
        LI   R0,>5A00
        MOVB R0,@VDPWD
@@ -4706,9 +4731,9 @@ W56SET MOV  R11,R10
 *----------------------------------------------------------
 W_7    MOV  R11,R9
        LI   R0,>81C0          ; interrupt off
-       BL   @VREG              ; write VDP register
+       BL   @VREG             ; write VDP register
        LI   R0,>89E0          ; "register 9" is register 1
-       BL   @VREG              ; write VDP register
+       BL   @VREG             ; write VDP register
        BL   @VWAIT            ; R3=1 if the line fired
        LI   R4,1
        JMP  WDONE
@@ -4743,15 +4768,15 @@ W_8    MOV  R11,R9
 W_9    MOV  R11,R9
        BL   @WFLAG
        LI   R0,>81E0          ; enable with the flag pending
-       BL   @VREG              ; write VDP register
+       BL   @VREG             ; write VDP register
        CLR  R3
        TB   2
        JEQ  !
        INC  R3
 !      LI   R4,1
 WDONE  LI   R0,>81F0
-       BL   @VREG              ; write VDP register
-       MOVB @VDPSTA,R0         ; read VDP status (clears flags)
+       BL   @VREG             ; write VDP register
+       MOVB @VDPSTA,R0        ; read VDP status (clears flags)
        B    *R9
 * interrupt off, then wait long enough for the frame flag
 WFLAG  MOV  R11,R10
@@ -4759,8 +4784,8 @@ WFLAG  MOV  R11,R10
        SBZ  0
        SBO  2
        LI   R0,>81C0
-       BL   @VREG              ; write VDP register
-       MOVB @VDPSTA,R0         ; read VDP status (clears flags)
+       BL   @VREG             ; write VDP register
+       MOVB @VDPSTA,R0        ; read VDP status (clears flags)
        LI   R1,>2000          ; well over one frame
 !      DEC  R1
        JNE  -!
@@ -4959,22 +4984,22 @@ SPR    MOV  R11,R9
        DEC  R1
        JNE  -!
        MOV  @2(R6),R0
-       BL   @VREG              ; write VDP register
+       BL   @VREG             ; write VDP register
        MOV  @4(R6),R0
-       BL   @VREG              ; write VDP register
+       BL   @VREG             ; write VDP register
        MOV  *R6,R0
-       BL   @VREG              ; write VDP register
-       BL   @VWAIT             ; wait for the VDP interrupt line
+       BL   @VREG             ; write VDP register
+       BL   @VWAIT            ; wait for the VDP interrupt line
        BL   @VWAIT            ; one clean frame
        CLR  R3
-       MOVB @VDPSTA,R0         ; read VDP status (clears flags)
+       MOVB @VDPSTA,R0        ; read VDP status (clears flags)
        SLA  R0,2              ; coincidence bit
        JGT  !
        JEQ  !
        INC  R3
 !      MOV  @6(R6),R4
        LI   R0,>81F0
-       BL   @VREG              ; write VDP register
+       BL   @VREG             ; write VDP register
        CI   R6,PD8            ; the hidden fifth sprite test
        JNE  !
        MOV  @F18FLG,R0
@@ -4982,7 +5007,7 @@ SPR    MOV  R11,R9
        B    @F18TG9
 !      B    *R9
 
-F18TG9 MOV  @CATP,R1          ; scored as usual, tagged [F18A]
+F18TG9 MOV  @CATP,R1         ; scored as usual, tagged [F18A]
        LI   R9,MSG_P9
        C    R3,R4
        JEQ  !
@@ -4991,11 +5016,11 @@ F18TG9 MOV  @CATP,R1          ; scored as usual, tagged [F18A]
        LI   R1,VLOSS
        BL   @ADDV
        MOV  @CATP,R1
-       INCT R1                ; count as a fail
+       INCT R1               ; count as a fail
 !      BL   @BUMP
        MOV  R8,R0
        AI   R0,26
-       BL   @PRMSG             ; print the string at R9
+       BL   @PRMSG           ; print the string at R9
        B    @ADV             ; no room for got/expected
 PD0   DATA >81E0,>8520,>8603,1,9
        BYTE >32,>3C,>00,>0F,>34,>3E,>00,>0F,>D0
@@ -5084,9 +5109,9 @@ F18C9  MOV  R11,R10
        LI   R0,>B91C
        BL   @VREG              ; write VDP register
        BL   @VREG              ; write VDP register
-       LI   R0,>8F01          ; read status register 1
+       LI   R0,>8F01           ; read status register 1
        BL   @VREG              ; write VDP register
-       MOVB @VDPSTA,R0        ; first read clears stock flags
+       MOVB @VDPSTA,R0         ; first read clears stock flags
        MOVB @VDPSTA,R0         ; read VDP status (clears flags)
        ANDI R0,>E000
        CI   R0,>E000
@@ -5094,7 +5119,7 @@ F18C9  MOV  R11,R10
        SETO @F18FLG
 F18RS9 LI   R0,>8F00
        BL   @VREG              ; write VDP register
-       LI   R0,>B280          ; F18A reset, which also locks it
+       LI   R0,>B280           ; F18A reset, which also locks it
        BL   @VREG              ; write VDP register
        LI   R0,>8000
        BL   @VREG              ; write VDP register
@@ -5128,7 +5153,7 @@ SUITE10 MOV R11,@RUNRET
        CLR  R0
        LI   R9,MSG_T10
        BL   @PRMSG             ; print the string at R9
-       LI   R1,SPCOD          ; reader must run from scratchpad
+       LI   R1,SPCOD           ; reader must run from scratchpad
        LI   R2,>8360
 !      MOV  *R1+,*R2+
        CI   R1,SPEND
@@ -5244,7 +5269,7 @@ K_1    MOV  R11,R9
 * If it fails: No autoincrement.
 *----------------------------------------------------------
 K_2    MOV  R11,R9
-       BL   @NEEDSP            ; SKIP if no speech
+       BL   @NEEDSP           ; SKIP if no speech
        BL   @SPBYTE           ; next byte = address 1
        MOV  R3,R14
        LI   R2,1
@@ -5278,7 +5303,7 @@ K_3    MOV  R11,R9
 * Status bits: >80 talking, >40 buffer low, >20 buffer empty.
 *----------------------------------------------------------
 K_4    MOV  R11,R9
-       BL   @NEEDSP            ; SKIP if no speech
+       BL   @NEEDSP           ; SKIP if no speech
        BL   @SPRST
        BL   @SPRD
        ANDI R3,>E000
@@ -5308,7 +5333,7 @@ SPFEED MOV  R11,R14
 * If it fails: FIFO or talk status not modelled.
 *----------------------------------------------------------
 K_5    MOV  R11,R9
-       BL   @NEEDSP            ; SKIP if no speech
+       BL   @NEEDSP           ; SKIP if no speech
        BL   @SPFEED
        BL   @SPRD
        MOV  R3,R14
@@ -5531,7 +5556,7 @@ PASSES EQU  2000
 * scratchpad (no waits) unless the row touches 8 bit memory.
 *
 TIMING MOV  R11,@RUNRET
-       CLR  @TMCOUNT          ; fresh count for the timing compliance run
+       CLR  @TMCOUNT           ; fresh count for the timing compliance run
        BL   @CLS               ; clear the screen
        CLR  R0
        LI   R9,MSG_TM
@@ -5544,14 +5569,14 @@ TIMING MOV  R11,@RUNRET
        BL   @PRMSG             ; print the string at R9
        CLR  @TMCOL
        CLR  R12
-       SBZ  3                 ; no timer interrupt
+       SBZ  3                  ; no timer interrupt
        LI   R7,TMTAB
        LI   R8,3*40
 
 TMROW  MOV  *R7+,R9           ; name
        JEQ  TMROM
        MOV  R8,R0
-       BL   @PRMSG             ; print the string at R9
+       BL   @PRMSG            ; print the string at R9
        LI   R1,TCODE          ; build: body, DEC R1, JNE, RT
        MOV  *R7+,R4           ; body words
        MOV  R4,R5
@@ -5578,7 +5603,7 @@ TMBDY  MOV  *R7+,R9           ; expected ticks
 
 TMROM  MOV  R8,R0             ; empty loop from cartridge ROM
        LI   R9,TMN_R
-       BL   @PRMSG             ; print the string at R9
+       BL   @PRMSG            ; print the string at R9
        LI   R9,877
        LI   R10,2
        LI   R6,ROMLP
@@ -5587,7 +5612,7 @@ TMROM  MOV  R8,R0             ; empty loop from cartridge ROM
 
        MOV  R8,R0             ; one video frame, interrupt to interrupt
        LI   R9,TMN_F
-       BL   @PRMSG             ; print the string at R9
+       BL   @PRMSG            ; print the string at R9
        LI   R9,781            ; fixed NTSC reference for now
        LI   R10,2
        CLR  @TMCOL
@@ -5630,7 +5655,7 @@ TMTWO  MOV  R11,R13
 * R4 = >1234.
 *
 TMONE  MOV  R11,R14
-       MOVB @VDPSTA,R0         ; read VDP status (clears flags)
+       MOVB @VDPSTA,R0        ; read VDP status (clears flags)
        CLR  R12
        LI   R0,>2000          ; VDP writes go to free VRAM
        SWPB R0
@@ -5642,9 +5667,9 @@ TMONE  MOV  R11,R14
        LI   R3,>0003
        LI   R4,>1234
        LI   R1,PASSES
-       BL   @TSTART            ; start the 9901 timer
-       BL   *R6                ; run 2000 passes
-       BL   @TSTOP             ; R5 = ticks used
+       BL   @TSTART           ; start the 9901 timer
+       BL   *R6               ; run 2000 passes
+       BL   @TSTOP            ; R5 = ticks used
        MOV  @TMCOL,R15
        JNE  TMSTORE2
        MOV  R5,@TMREAD1
@@ -5736,8 +5761,8 @@ TMOK   INC  @TMCOUNT          ; an OK result is one timing-test pass
        LI   R9,MSG_OK2
 TMSTAT MOV  R8,R0
        AI   R0,38
-       BL   @PRMSG             ; print the string at R9
-       B    *R12               ; return to TMTWO or TIMING, not nested BL site
+       BL   @PRMSG            ; print the string at R9
+       B    *R12              ; return to TMTWO or TIMING, not nested BL site
 
 * Return R2=excess beyond tolerance, R3=direction (1 high, -1 low).
 * R0=reading, R9=expected, R10=tolerance.
@@ -5768,10 +5793,10 @@ TSTART CLR  R12               ; clock mode, load >3FFF, run
        SBZ  0
        RT
 TSTOP  CLR  R12               ; R5 = ticks elapsed
-       SBO  0                  ; latch the timer for reading
-       STCR R5,15              ; bit 0 = mode, bits 1-14 = count
+       SBO  0                 ; latch the timer for reading
+       STCR R5,15             ; bit 0 = mode, bits 1-14 = count
        SBZ  0
-       SRL  R5,1               ; drop the mode bit
+       SRL  R5,1              ; drop the mode bit
        ANDI R5,>3FFF
        NEG  R5
        AI   R5,>3FFF
@@ -5826,6 +5851,7 @@ TMTAB
        DATA TMN9,2,>D802,>8C00,1564,2
        DATA TMN10,2,>D0E0,>8800,1439,2
        DATA TMN11,2,>D0E0,>9800,2097,2
+       DATA TMN12,2,>D020,>8400,1439,2  ; SN76489 write only
        DATA 0
 TMN0   STRI 'LOOP ONLY, PAD'
        EVEN
@@ -5850,6 +5876,8 @@ TMN9   STRI 'VDP DATA WRITE'
 TMN10  STRI 'VDP DATA READ'
        EVEN
 TMN11  STRI 'GROM DATA READ'
+       EVEN
+TMN12  STRI 'SN76489 WRITE'
        EVEN
 TMN_R  STRI 'LOOP ONLY, CART'
        EVEN
